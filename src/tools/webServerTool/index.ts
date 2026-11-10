@@ -32,8 +32,14 @@ import {
   normPathKey,
 } from "./service.js";
 
-/** 传给前端的字段白名单：token 是口令，一个字节都不进 webview */
-const FRONT_FIELDS = ["storageDir", "imageDir", "cacheDir", "port"] as const;
+/**
+ * 传给前端的字段白名单：token 是口令，一个字节都不进 webview。
+ *
+ * ⚠️ `password` **在**这个名单里（2026-11-08 老板要在面板上改密码）——
+ *    这是本机 VS Code 面板，不是网页，明文回填只到你自己屏幕上；
+ *    而且不回填就没法"显示当前是什么、改哪一位"。`token` 不同：它压根没有修改入口，所以永远不传。
+ */
+const FRONT_FIELDS = ["storageDir", "imageDir", "cacheDir", "port", "password"] as const;
 
 /**
  * 扩展目录（= 双击 cmd 时 `cd /d "%~dp0"` 落的那层）里那几个 cmd。
@@ -328,12 +334,21 @@ async function handleSaveConfig(ctx: ToolContext, f: Record<string, any>): Promi
   const cfgPath = serverConfigPath(extDir);
   const cur = readServerConfig(cfgPath) || {};
   const oldPort = portOf(cur);
+  const oldPw = String((cur as any).password ?? "");
   const next: Record<string, unknown> = { ...cur };
   for (const k of FRONT_FIELDS) {
     const v = String(f[k] ?? "").trim();
     if (v) {
       next[k] = v;
     }
+  }
+  // 密码是被"单独发上来"的（面板那条「修改→确定」，见 client.js）：
+  // 留空 = 不改，但要说明白 —— 不然点了确定、日志只有"已写入"，人会以为密码清掉了。
+  // ⚠️ 这里**故意不支持**在面板上清空密码：没有门禁等于谁拿到外网链接谁能改库，
+  //    这种操作应该去手改配置文件，让人多一道"我确实在关保护"的自觉。
+  const pwTouched = Object.prototype.hasOwnProperty.call(f, "password");
+  if (pwTouched && !String(f.password ?? "").trim()) {
+    ctx.log("⚠️ 密码留空 = 不改（要彻底关掉外网门禁，请手改配置文件把 password 写成空串）。");
   }
   if (!String(next.storageDir || "").trim()) {
     ctx.log("❌ 数据目录（storageDir）不能空：服务靠它找 shop.db");
@@ -350,8 +365,18 @@ async function handleSaveConfig(ctx: ToolContext, f: Record<string, any>): Promi
     return;
   }
   const portChanged = portOf(next as never) !== oldPort;
+  const pwChanged = pwTouched && String((next as any).password ?? "") !== oldPw;
   ctx.log(`✅ 已写入：${cfgPath}`);
-  ctx.log(portChanged ? "ℹ️ 端口改过了，要重新「启动」才生效" : "ℹ️ 改了路径一般要重启服务才生效");
+  if (pwChanged) {
+    // 密码是"从密码派生 cookie 签名"的（见 gate.ts），所以改密码 = 所有人当场掉线
+    ctx.log("✅ 密码已改：要重新「启动」服务才生效；所有人（含手机、含你自己）都要重新输一次。");
+    ctx.log("ℹ️ 启动窗口会打出新的「🔒 密码：xxx」，发链接时直接抄那个。");
+  }
+  if (portChanged) {
+    ctx.log("ℹ️ 端口改过了，要重新「启动」才生效");
+  } else if (!pwChanged) {
+    ctx.log("ℹ️ 改了路径一般要重启服务才生效");
+  }
 }
 
 export const webServerTool: ToolDefinition = {

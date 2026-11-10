@@ -107,6 +107,19 @@ async function mapCellsLimited<T, R>(
   return out;
 }
 
+/**
+ * EXIF 方向 5~8 = 文件里存的像素是**转过 90°** 的，真实朝向要把宽高对调。
+ *
+ * 为什么探尺寸必须管这个（2026-11-09）：拼图现在会先 `.rotate()` 把像素转正
+ * （手机竖拍的图存的像素是躺着的，靠 EXIF 那句"请转 90°"摆正；一重编码这句话就没了）。
+ * 转正之后宽高**互换了**，可 metadata() 给的是**转之前**的宽高 —— 拿它算格子，
+ * 竖图会被塞进一个横格子里，等于换个方向又拉变形一次。所以先对调再算。
+ */
+function uprightSize(w: number, h: number, orientation?: number): { w: number; h: number } {
+  const turned = (orientation || 1) >= 5 && (orientation || 1) <= 8;
+  return turned ? { w: h, h: w } : { w, h };
+}
+
 /** 九宫格 / 长图共用的格子尺寸探测：取第一张有图商品等比 clamp（长边 ≤ maxEdge、短边 ≥ minEdge）。
  *  抽出来是因为长图必须**所有组用同一个格子尺寸** —— 一组一组各探各的，拼出来就会高低不齐。 */
 async function probeTileSize(
@@ -120,8 +133,9 @@ async function probeTileSize(
   if (firstImg?.img) {
     try {
       const meta = await withSharpFile((f) => f(firstImg.img as string).metadata());
-      const sw = meta.width || 0;
-      const sh = meta.height || 0;
+      const up = uprightSize(meta.width || 0, meta.height || 0, meta.orientation);
+      const sw = up.w;
+      const sh = up.h;
       if (sw > 40 && sh > 40) {
         const scale = Math.min(maxEdge / sw, maxEdge / sh, 1);
         w = Math.max(minEdge, Math.round(sw * scale));
@@ -154,6 +168,11 @@ async function buildLiveGroupJpeg(
     }
     return await withSharpFile((f) =>
       f(cell.img as string)
+        // auto-orient（2026-11-09）：手机竖拍的 JPEG 像素是**躺着的**，靠 EXIF 里一句
+        // "请转 90°"摆正。预览那格走的是缩略图，缩略图那条路早就有 .rotate()，所以看着是正的；
+        // 拼图这条路当初漏了，而且拼完输出 JPEG 会把那句标记丢掉 —— 结果就是"预览正、生成组倒"。
+        // 无 EXIF 方向的图 .rotate() 不动它，白底方图不会有任何变化。
+        .rotate()
         .resize(tileW, tileH, { fit: "fill" })
         .toBuffer(),
     );
@@ -373,8 +392,9 @@ export async function renderLiveHtml(
   if (firstImg?.img) {
     try {
       const meta = await withSharpFile((f) => f(firstImg.img as string).metadata());
-      const w = meta.width || 0;
-      const h = meta.height || 0;
+      const up = uprightSize(meta.width || 0, meta.height || 0, meta.orientation);
+      const w = up.w;
+      const h = up.h;
       if (w > 40 && h > 40) {
         const MAX_EDGE = 1024;
         const MIN_EDGE = 256;
@@ -395,6 +415,8 @@ export async function renderLiveHtml(
     }
     const buf = await withSharpFile((f) =>
       f(cell.img as string)
+        // 内嵌图要重新编码成 jpeg → EXIF 方向会丢，不先转正就是躺倒的（跟 jpg 版同一个坑）
+        .rotate()
         .resize({ width: embedWidth, withoutEnlargement: true })
         .jpeg({ quality })
         .toBuffer(),
@@ -508,8 +530,9 @@ export async function renderStarOverviewBuffer(
   if (probeSrc) {
     try {
       const meta = await withSharpFile((f) => f(probeSrc as string).metadata());
-      const w = meta.width || 0;
-      const h = meta.height || 0;
+      const up = uprightSize(meta.width || 0, meta.height || 0, meta.orientation);
+      const w = up.w;
+      const h = up.h;
       if (w > 40 && h > 40) {
         const scale = Math.min(MAX_EDGE / w, MAX_EDGE / h, 1);
         tileW = Math.max(MIN_EDGE, Math.round(w * scale));
@@ -532,6 +555,7 @@ export async function renderStarOverviewBuffer(
       // limitInputPixels:false 让超大源图也能 resize；失败则该格灰底占位
       return await withSharpFile((f) =>
         f(src, { limitInputPixels: false })
+          .rotate() // 同上：星标总览也是"预览正、导出倒"，同一处漏了 auto-orient
           .resize(tileW, tileH, { fit: "fill" })
           .toBuffer(),
       );

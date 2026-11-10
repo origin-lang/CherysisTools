@@ -228,6 +228,7 @@
       imageDir: "ws_image",
       cacheDir: "ws_cache",
       port: "ws_port",
+      password: "ws_pw",
     };
     for (const k in map) {
       const el = $(map[k]);
@@ -236,6 +237,32 @@
       }
     }
     formFilled = true;
+  }
+
+  /**
+   * 外网密码的「修改 / 确定」两步。
+   *
+   * ⚠️ 为什么密码不跟着「保存配置」一起提交：
+   *   「保存配置」那颗按钮管的是四个路径，手滑点一下不该顺手改密码；
+   *   密码改错 = 所有人都进不来，所以必须是**独立的、明确的两步动作**。
+   *
+   * ⚠️ 编辑态把 type 改成 text：让人看清自己在打什么（4 位数字打错一位就进不去了）。
+   *   退出编辑一律还原成 password + readonly。
+   */
+  var pwEditing = false;
+  function setPwEditing(on) {
+    const inp = $("ws_pw");
+    const btn = $("wsPwEditBtn");
+    if (!inp || !btn) {return;}
+    pwEditing = !!on;
+    inp.readOnly = !on;
+    inp.type = on ? "text" : "password";
+    btn.textContent = on ? "确定" : "修改";
+    inp.classList.toggle("ws-pw-editing", on);
+    if (on) {
+      inp.focus();
+      inp.select();
+    }
   }
 
   function askStatus() {
@@ -296,6 +323,31 @@
       $("wsSyncBtnTop").onclick = function () {
         post({ type: "syncFromVscode" });
       };
+      // 外网密码：第一次点 = 进入编辑；第二次点（此时文案是「确定」）= 写盘
+      $("wsPwEditBtn").onclick = function () {
+        if (!pwEditing) {
+          setPwEditing(true);
+          return;
+        }
+        const v = String($("ws_pw").value || "").trim();
+        setPwEditing(false);
+        // 空值也照发：服务端会拒绝写空并说明原因（"密码不能为空"）。
+        // 不在前端拦，是因为解释文案只有一处维护最不容易对不上。
+        post({ type: "saveConfig", fields: { password: v } });
+      };
+      // 编辑态按 Esc = 放弃（还原成刚才那个值，不写盘）
+      $("ws_pw").addEventListener("keydown", function (e) {
+        if (!pwEditing) {return;}
+        if (e.key === "Enter") {
+          e.preventDefault();
+          $("wsPwEditBtn").click();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          formFilled = false;
+          setPwEditing(false);
+          askStatus(); // 重新拉一次，框里回到配置里那个真值
+        }
+      });
       document.querySelectorAll("[data-ws-pick]").forEach(function (btn) {
         btn.onclick = function () {
           post({ type: "pickFolder", target: btn.dataset.wsPick });

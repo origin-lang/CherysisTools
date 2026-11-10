@@ -99,6 +99,16 @@
         padding: 4px 6px;
         border-radius: 2px;
       }
+      /* 只读的密码框：不灰得看不清，但也不像能直接打字 —— 点「修改」才亮边框 */
+      .ws-form input[readonly] {
+        cursor: default;
+        opacity: 0.9;
+      }
+      .ws-form input.ws-pw-editing {
+        border-color: var(--vscode-focusBorder);
+        outline: 1px solid var(--vscode-focusBorder);
+        opacity: 1;
+      }
       .ws-sect {
         margin-top: 18px;
         font-weight: 600;
@@ -252,6 +262,20 @@
       <label class="ws-label" for="ws_port">端口</label>
       <input id="ws_port" type="number" min="1" max="65535" />
       <span style="font-size: 12px; opacity: 0.7">被占就换个端口</span>
+
+      <!-- 外网密码（2026-11-08 老板要的）：**平时只读、打码显示，点「修改」才能改，再点「确定」写盘**。
+           为什么不做"直接可编辑 + 保存配置一起提交"：
+             · 「保存配置」那颗按钮管的是四个路径，手滑点一下不该动密码；
+             · 密码改错=所有人都进不来，必须是一次独立的、明确的两步动作。
+           ⚠️ 打码（type=password）不是防谁，是别让它被截图/录屏顺手带出去。 -->
+      <label class="ws-label" for="ws_pw">外网密码</label>
+      <input id="ws_pw" type="password" readonly autocomplete="new-password"
+             placeholder="留空 = 不设密码（谁拿到外网链接谁就能改库）" />
+      <button class="ws-mini" id="wsPwEditBtn" type="button">修改</button>
+      <span class="ws-label"></span>
+      <span class="ws-hint" id="wsPwHint" style="grid-column: 2 / -1">
+        只拦<b>外网（隧道）</b>来的人；同一局域网、本机都不弹。改完要重启服务才生效，所有设备都要重新输一次。
+      </span>
 
       <span class="ws-label"></span>
       <span class="ws-hint" id="wsCacheHint" style="grid-column: 2 / -1; display: none"></span>
