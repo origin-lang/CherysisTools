@@ -343,6 +343,157 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
       log("🗑已清空排品格子（已选商品保留）");
     },
 
+    // ===== 直播点单排款（2026-11-16）=====
+    // 直播下半段观众点单：输编号加进来，先填先排；重复/库里没有都单独提示、不加入。
+    // ⭐ 新单子走 liveState 广播（orders 搭车），但「这一笔到底加没加上、为什么没加上」
+    //    必须**单独回点按钮的那一端**（toRequester:true）—— 广播里只有"新单子"。
+    getLiveOrders() {
+      // 纯读：orders 现在搭在 liveState 里，跟 getLiveState 同一条路
+      h.postLiveState();
+    },
+
+    addLiveOrder(msg) {
+      const raw = String(msg.code ?? "");
+      const code = canonicalCode(raw);
+      if (!code) {
+        h.post(
+          { type: "liveOrderResult", ok: false, code: raw.trim(), reason: "badcode" },
+          { toRequester: true },
+        );
+        log(`❌点单：编号格式不对「${raw.trim()}」`);
+        return;
+      }
+      const p = db.getProductByCode(code);
+      if (!p) {
+        h.post({ type: "liveOrderResult", ok: false, code, reason: "noproduct" }, { toRequester: true });
+        log(`❌点单：库里没有 ${code}`);
+        return;
+      }
+      // ⭐ 2026-11-16 下午老板：「连续输入同一个编号就 +1，累积显示在边上，这样我可以知道急迫性」
+      //   → 重复**不算失败**：只把 qty +1，位置（seq）不动。
+      // ⭐ 2026-11-16 晚老板：「重新输入已经被我置灰的品，你需要激活他。置灰就计数变为0，激活就重新1」
+      //   → 已置灰的再点一次 = 取消置灰 + qty 从 1 重新算（db.addLiveOrder 里的 reactivated 分支）。
+      const r = db.addLiveOrder(code);
+      const reactivated = r.result === "reactivated";
+      h.post(
+        {
+          type: "liveOrderResult",
+          ok: true,
+          code,
+          name: p.name,
+          qty: r.qty,
+          bumped: r.result === "bumped",
+          reactivated,
+        },
+        { toRequester: true },
+      );
+      log(
+        reactivated
+          ? `🔁点单重新开始 ${code}（原已置灰）`
+          : r.result === "bumped"
+            ? `🧾点单 +${code} ×${r.qty}`
+            : `🧾点单 +${code}`,
+      );
+      h.postLiveState();
+    },
+
+    /**
+     * 批量加单（2026-11-16 下午老板：「允许连续键入，以空格为标记，如 351 353  354 允许多个空格」）。
+     * ⭐ 一批**一次事务、一次广播**：逐条发的话点 5 个编号就是 5 条 liveState、手机上整列刷 5 遍。
+     * 规则跟单条完全一致：格式不对 → bad、库里没有 → missing、已在单子里 → qty+1（bumped）。
+     * 顺序按输入顺序落库，所以"先填先排"就是"先打的在前"。
+     */
+    addLiveOrders(msg) {
+      const raw = Array.isArray(msg.codes) ? (msg.codes as unknown[]) : [];
+      const added: string[] = [];
+      const bumped: Array<{ code: string; qty: number }> = [];
+      // 已置灰的品又被人点 → 激活（取消置灰、计数从 1 起），跟新增分开报，手机上说法不一样
+      const activated: string[] = [];
+      const bad: string[] = [];
+      const missing: string[] = [];
+      // 上限兜一下（手滑粘一大段进来别把事务拖死）；正常一次也就几个
+      for (const item of raw.slice(0, 200)) {
+        const txt = String(item ?? "").trim();
+        if (!txt) {
+          continue;
+        }
+        const code = canonicalCode(txt);
+        if (!code) {
+          bad.push(txt);
+          continue;
+        }
+        const p = db.getProductByCode(code);
+        if (!p) {
+          missing.push(code);
+          continue;
+        }
+        // 同一批里写两遍同一个编号 = 点了两次 → 也累计（跟分两次输一个口径）
+        const r = db.addLiveOrder(code);
+        if (r.result === "bumped") {
+          const hit = bumped.find((x) => x.code === code);
+          if (hit) {
+            hit.qty = r.qty;
+          } else {
+            bumped.push({ code, qty: r.qty });
+          }
+        } else if (r.result === "reactivated") {
+          if (activated.indexOf(code) < 0) {
+            activated.push(code);
+          }
+        } else {
+          added.push(code);
+        }
+      }
+      if (!added.length && !bumped.length && !activated.length && !bad.length && !missing.length) {
+        return;
+      }
+      h.post(
+        { type: "liveOrderBulkResult", ok: true, added, bumped, activated, bad, missing },
+        { toRequester: true },
+      );
+      const got = added.length + bumped.length + activated.length;
+      log(
+        `🧾点单 +${got}` +
+          (added.length ? `（${added.join(" ")}）` : "") +
+          (bumped.length ? `（累计 ${bumped.map((b) => b.code + "×" + b.qty).join(" ")}）` : "") +
+          (activated.length ? `（重新开始 ${activated.join(" ")}）` : "") +
+          (missing.length ? ` ❌库里没有 ${missing.join(" ")}` : "") +
+          (bad.length ? ` ❌格式不对 ${bad.join(" ")}` : ""),
+      );
+      if (got) {
+        h.postLiveState();
+      }
+    },
+
+    setLiveOrderDone(msg) {
+      const code = canonicalCode(String(msg.code ?? ""));
+      if (!code) {
+        return;
+      }
+      const done = Boolean(msg.done);
+      if (db.setLiveOrderDone(code, done)) {
+        h.postLiveState();
+        // 置灰 = 这一轮讲完 → 计数归零；点回来 = 重新排队 → 从 1 起
+        log(done ? `✅${code} 讲完（置灰、计数清零）` : `↩️${code} 恢复排队（计数从 1 起）`);
+      }
+    },
+
+    delLiveOrder(msg) {
+      const code = canonicalCode(String(msg.code ?? ""));
+      if (!code) {
+        return;
+      }
+      db.delLiveOrder(code);
+      h.postLiveState();
+      log(`🗑点单移出 ${code}`);
+    },
+
+    clearLiveOrders() {
+      db.clearLiveOrders();
+      h.postLiveState();
+      log("🗑已清空点单");
+    },
+
     async pickLiveOutDir() {
       const dir = await ctx.selectFolder("选择直播排品九宫格输出目录");
       if (!dir) {

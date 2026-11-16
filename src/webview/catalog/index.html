@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- 2026-11-14 老板：「不要写商品目录了，就写目录，不想暴露太多信息」。
+         对外只说"目录"，不提这是什么生意、也不提有哪些品类（搜索框的举例也去掉了）。 -->
+    <title>目录</title>
+    <!-- 客户页（外部人员看的只读页）。
+         三件事刻意做窄：
+           ① 只请求 /api/catalog 与 /api/catalog/img 两个只读接口，一个写动作都不挂；
+           ② 只显示编号 / 名称 / 封面，进价、库存、备注、采购链接一概不出现；
+           ③ 自己的 css/js 各一份（不引 style.css）—— 客户那一侧不该继承员工端的任何规则。
+         ⚠️ 资源一律用**相对路径**：挂载点是随机的（/p-xxxxxxxx），写死 /c 就废了。 -->
+    <link rel="stylesheet" href="./catalog.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="head">
+        <h1>目录</h1>
+        <p id="sub">正在读取…</p>
+      </div>
+      <div class="field">
+        <svg class="loop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="M16 16l4.2 4.2" />
+        </svg>
+        <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off"
+               spellcheck="false" placeholder="搜编号或名称" aria-label="搜索" />
+        <button id="clear" class="clr" type="button" aria-label="清空搜索" hidden>&#10005;</button>
+      </div>
+      <!-- 页签（2026-11-16 老板：客户网址上再开一个「排品」页）：目录 = 全部在售；
+           排品 = 这次直播的排版（只读，和手机/电脑端那份排品表同一份数据）。
+           大胶囊样式（实心绿选中），跟员工端页签/开关一个口味。 -->
+      <div class="tabs">
+        <button id="tabCat" class="tab on" type="button">目录</button>
+        <button id="tabLive" class="tab" type="button">排品</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="grid" class="grid"></div>
+      <p id="empty" class="empty" hidden></p>
+      <div id="err" class="err" hidden>
+        <p>暂时连不上，稍后再试。</p>
+        <button id="retry" type="button">重试</button>
+      </div>
+    </main>
+
+    <!-- 排品页签：正常 = 按组号的 3×3 排版（跟电脑/手机端排品表同一份 live_plan）；
+         搜索时 = 摊平成卡片网格，只搜**排品里这些**编号/名称，不给全库搜索。
+         每个商品都带一条「下载原图」接口链接（/api/catalog/img?size=full&dl=1）。 -->
+    <section id="liveView" hidden>
+      <p id="liveEmpty" class="empty" hidden></p>
+      <div id="liveGroups"></div>
+      <div id="liveHits" class="grid" hidden></div>
+    </section>
+
+    <footer id="foot"></footer>
+
+    <!-- 翻页条（2026-11-14 老板两轮意见后定稿：「常驻下面」+「和员工网址一模一样」）。
+         版式照搬员工端列表页那条（`‹ 上一页` · `[1/7 页 ▾]` · `下一页 ›`，中间那颗是跳页下拉）：
+         老板原话是"那种更好用"，所以这里不再自己发明页码格子 —— 一套东西两处一致，学一次就够。
+         客户页整页滚动，所以用 position:fixed 钉在屏幕底部（员工端是列表自己滚，观感一样）。 -->
+    <nav id="pager" class="pager" hidden aria-label="翻页">
+      <button id="prev" class="pg" type="button">&#8249; 上一页</button>
+      <select id="pnum" class="pj" title="跳到第几页"></select>
+      <button id="next" class="pg" type="button">下一页 &#8250;</button>
+    </nav>
+    <script src="./catalog.js"></script>
+  </body>
+</html>

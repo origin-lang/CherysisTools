@@ -544,40 +544,43 @@ textarea {
 }
 /* ===== 套装（可整体移除）=====
    套装的「价格库存」页只剩 状态 和 售价 两格（等级/进价/库存都收掉了），
-   可它们在 DOM 里分属 .row2（等级/状态）和 .row3（进价/售价/库存）——
+   可它们在 DOM 里分属 .row3（进价/售价）和 .strow（库存/状态）——
    照原样会变成「状态占一行、售价占一行」，白白多占一行高，
    也跟 docs/套装-界面示意.html 的 ③-2（状态和售价并排）对不上。
-   这里把这两行"拆开"：`display: contents` 让行自己不参与布局、只把子元素交给外层，
+   这里把这几行"拆开"：`display: contents` 让行自己不参与布局、只把子元素交给外层，
    卡片变成 flex-wrap 容器 → 状态和售价自然并排一行（各占半宽），
    合计区和底下那句说明各占整行。
-   ⚠️ 选择器全都带 `.set`：普通商品那两行（2 格 + 3 格）的排法一点不动。 */
+   ⚠️ 选择器全都带 `.set`：普通商品那几行的排法一点不动。 */
 #screen-detail.set #dPanePrice .card {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
 }
 #screen-detail.set #dPanePrice .row2,
-#screen-detail.set #dPanePrice .row3 {
+#screen-detail.set #dPanePrice .row3,
+#screen-detail.set #dPanePrice .strow {
   display: contents;
 }
 #screen-detail.set #dPanePrice .row2 > label,
-#screen-detail.set #dPanePrice .row3 > label {
+#screen-detail.set #dPanePrice .row3 > label,
+#screen-detail.set #dPanePrice .strow > label {
   margin-bottom: 0; /* 卡片里的 label 默认带 14px 下边距；行距交给上面那个 gap 统一管 */
 }
 #screen-detail.set #dPanePrice .row2 > label:not(.set-hide),
-#screen-detail.set #dPanePrice .row3 > label:not(.set-hide) {
+#screen-detail.set #dPanePrice .row3 > label:not(.set-hide),
+#screen-detail.set #dPanePrice .strow > label:not(.set-hide) {
   /* 两格并排、各半宽：不给开关撑满整行（一个占满宽度的开关看着像别的东西） */
   flex: 1 1 calc(50% - 7px);
 }
 /* 顺序：商家要「**售价在左、状态在右**」（先看价、再决定上不上架）。
-   DOM 里 状态 在 .row2、售价 在 .row3，所以只能靠 flex 的 order 换位 —— 不动 DOM，
-   普通商品那两行的字段顺序一点不受影响。
+   DOM 里 状态 在 .strow、售价 在 .row3，所以只能靠 flex 的 order 换位 —— 不动 DOM，
+   普通商品那几行的字段顺序一点不受影响。
    ⚠️ 这四个 item 的 order 必须**写全**：order 默认是 0，只写其中几个的话，
       没写的（合计区、那句说明）会 order=0 跑到最前面去，整块顺序就乱了。 */
 #screen-detail.set #dPanePrice .row3 > label:not(.set-hide) {
   order: 1; /* 售价 —— 左 */
 }
-#screen-detail.set #dPanePrice .row2 > label:not(.set-hide) {
+#screen-detail.set #dPanePrice .st-cell {
   order: 2; /* 状态 —— 右 */
 }
 #screen-detail.set #dPanePrice #dSetSum {
@@ -1346,6 +1349,32 @@ input.inline.wide {
 .kv .urlrow .k {
   width: auto;
   flex: none;
+}
+/* 「员工外网网址」「客户外网网址」（2026-11-14）：六个字的标签按老写法要吃掉小半行，
+   375px 竖屏上那条 https 地址会被挤成三四行（地址本身 break-all，断在任意处像乱码）。
+   改成上下两行：标签单独一行，地址 + 复制在下一行。
+   用 grid 而不是把 DOM 拆开 —— 复制按钮仍是 .kvr 的直接子元素，绑定一行都不用动。 */
+.kv .urlrow.lbl-top {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+.kv .urlrow.lbl-top .k {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: auto;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.kv .urlrow.lbl-top .v {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: center;
+}
+.kv .urlrow.lbl-top .urlcopy {
+  grid-column: 2;
+  grid-row: 2;
 }
 .kv .urlcopy {
   flex: none;
@@ -2590,4 +2619,267 @@ img.ncp-thumb[hidden] {
   #screen-detail.show ~ #toast {
     bottom: calc(var(--tabbar) + 56px + env(safe-area-inset-bottom));
   }
+}
+
+/* ========== 详情页表单：一行一项（2026-11-10）==========
+   跟新建页同一套观感：左边小灰字标签、右边值，行间一条细线，行高 44px。
+   只换"每项长什么样"，**页签、缩略图条、套装的显隐逻辑一律不碰**：
+   · .row2 / .row3 从"两列 / 三列"改成竖排（每项独占一行）；
+   · 套装那边靠 `#screen-detail.set #dPanePrice .row2 { display: contents }`（两个 id，权重更高），
+     把状态和售价重新并排，不受这里 block 的影响；
+   · 原来那条 `#screen-detail .card input { min-height: 48px }` 被这里更具体的选择器盖掉。
+   ⚠️ 输入字号 16px 不许降：低于 16 时 iOS 一聚焦就整页放大。 */
+#screen-detail .card label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-bottom: 0;
+  /* 分隔线画在**上**边：这样"最后一行不画"只需管每张卡的第一行，
+     换成下边框就得管"看着像最后一行的那一行"，而 .row2/.row3 是分组包着的，很难选准。 */
+  border-top: 1px solid var(--line-soft, rgba(128, 128, 128, 0.14));
+  font-size: 12px;
+  color: var(--muted);
+}
+/* 每张卡的第一行不要上分隔线（编号那格是隐藏的，所以名称才是看见的第一行） */
+#screen-detail .card > .row2:first-child > label:first-child,
+#screen-detail .card > .row2:first-child > label.f-code + label,
+#screen-detail .card > .row3:first-child > label:first-child {
+  border-top: none;
+}
+/* 标签列定宽：几个字段的标签左边缘才对齐。不用 flex 的匿名文本节点，那样宽度跟着字数走，
+   「名称」和「期初库存」会左右错开一截。 */
+#screen-detail .card .nk {
+  width: 56px;
+  flex: none;
+}
+#screen-detail .card label > input,
+#screen-detail .card label > select,
+#screen-detail .card label > .money {
+  flex: 1;
+  min-width: 0;
+}
+#screen-detail .card label > input,
+#screen-detail .card label > select {
+  min-height: 40px;
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 16px;
+}
+#screen-detail .card .money {
+  margin-top: 0;
+}
+/* 备注是多行文本：标签顶对齐，别跟 64px 的框居中对齐 */
+#screen-detail .card label.nrow-area {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+#screen-detail .card label.nrow-area .nk {
+  line-height: 22px;
+}
+/* 备注这张卡的第一行就是备注本身，头上不该有分隔线。
+   "第一行不画线"的豁免原来只写了 `.row2/.row3:first-child > label`，
+   而备注是直接挂在卡上的 `label.nrow-area`，绕过了豁免 → 备注页顶上多出孤零零一条线，
+   看着像空了一行（2026-11-14 老板提的"多余的一行"）。 */
+#screen-detail .card > label.nrow-area:first-child {
+  border-top: none;
+}
+#screen-detail .card label > textarea {
+  flex: 1;
+  min-width: 0;
+}
+/* 每项独占一行：不再两列 / 三列并排 */
+#screen-detail .card .row2,
+#screen-detail .card .row3 {
+  display: block;
+}
+/* 编号这一格在详情页必须继续隐藏：上面给 label 加了 display:flex，权重比原来的
+   `#screen-detail .f-code { display:none }` 高，不补这一条它会重新冒出来（DOM 要留着给 JS 取 #fCode）。 */
+#screen-detail .card label.f-code {
+  display: none;
+}
+/* 状态：一行一项之后不用撑满整行，缩成小胶囊靠右 */
+#screen-detail .card label > #fStatus.toggle {
+  width: auto;
+  min-height: 32px;
+  margin-top: 0;
+  margin-left: auto;
+  padding: 3px 6px 3px 12px;
+  font-size: 13px;
+  gap: 8px;
+}
+#screen-detail .card label > #fStatus.toggle::after {
+  width: 18px;
+  height: 18px;
+}
+/* ¥ 金额行跟其它行对齐：原来 ¥ 是绝对定位压在输入框里、输入框再让出 26px，
+   结果「进价/售价」的数字比「名称」往右缩了一截，看着两套排版。
+   改成 ¥ 跟值在同一个 flex 里顺排，值的左边缘就和名称对齐了。 */
+#screen-detail .card .money {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+#screen-detail .card .money i {
+  position: static;
+  transform: none;
+}
+#screen-detail .card .money input {
+  padding-left: 0;
+}
+/* 进价 / 售价 并排一行（2026-11-10 老板要的）。
+   ⚠️ 2026-11-14 起只有 .row3（进价/售价）带 .drow-pair：库存那行换成了 .strow
+   （库存 + 状态），它要把分隔线画在**行**上，不能用这一条（这条把 label 的边框关掉了）。 */
+#screen-detail .card .row3.drow-pair {
+  display: flex;
+  gap: 10px;
+}
+#screen-detail .card .row3.drow-pair > label {
+  flex: 1;
+  min-width: 0;
+  border-top: none;
+}
+/* 进价/售价 这一行的分隔线也画在**行**上（2026-11-14 老板："等级和进价之间好像少了一条横线"）。
+   原来两个 label 各自带 border-top，中间那道 10px 间隙会把线断成一截截，所以当时它们的线是关掉的；
+   关掉之后就变成等级下面光秃秃 —— 现在跟 .strow 一个做法：线归行，label 不画。 */
+#screen-detail .card .row3.drow-pair {
+  border-top: 1px solid var(--line-soft, rgba(128, 128, 128, 0.14));
+}
+/* ⚠️ 这两条是给「点了才出现框」补的：原来写的是 `label > input`，而进价/售价的 input 住在
+   `.money` 里（label > .money > input），子选择器够不着 → 只有那两个框还带着默认边框，
+   看着像"没点也画着框"。改成后代选择器，凡是 label 里的输入格一律无框。 */
+#screen-detail .card label input,
+#screen-detail .card label select {
+  min-height: 40px;
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 16px;
+}
+/* 点进去不要那圈蓝框（2026-11-10）：详情页原来没写过 outline:none，聚焦就是浏览器默认的
+   蓝色焦点环；新建页那边 .nv 一直是 outline:none，所以两边手感不一样。现在统一去掉。 */
+#screen-detail .card label input,
+#screen-detail .card label select,
+#screen-detail .card label textarea {
+  outline: none;
+  box-shadow: none;
+}
+/* 库存 + 在售 同一行（2026-11-14 从「等级」旁边挪过来）。
+   库存那格吃满剩余宽度（进出货动的是它），开关只要点得到、宽度随文字走；
+   这一行的分隔线画在**行**上而不是 label 上（两个 label 并排，各自的 border-top
+   会在中间那道 10px 间隙断掉一截，看着像两行）。 */
+#screen-detail .card .strow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line-soft, rgba(128, 128, 128, 0.14));
+}
+#screen-detail .card .strow > label {
+  border-top: none;
+}
+#screen-detail .card .strow > label:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#screen-detail .card .strow > label.st-cell {
+  flex: 0 0 auto;
+  padding-left: 4px;
+}
+#screen-detail .card label > #fStatus.toggle {
+  min-height: 36px;
+  padding: 4px 8px 4px 12px;
+}
+/* 字号/松紧回调（2026-11-10 老板："感觉现在里面的字小小的"）：
+   一行一项把字挤小了 —— 标签 12px 又偏灰、行高只有 44。这里只调观感，不动结构：
+   · 标签 12 → 13px（回到改造前的字号）
+   · 值 16 → 17px 并给 500 字重：不靠"加大加粗"撑场面，加半档重量就够看清，
+     又不会像 18px 加粗那样突兀（那条 2026-10 的老结论仍然作数）
+   · 行高 44 → 46px，行与行之间喘口气；代价是整页比刚才高约 5% */
+#screen-detail .card label {
+  min-height: 46px;
+  font-size: 13px;
+}
+#screen-detail .card label input,
+#screen-detail .card label select {
+  font-size: 17px;
+  font-weight: 500;
+}
+#screen-detail .card label .money i {
+  font-size: 15px;
+}
+/* 第二次回调（2026-11-10 老板："加重加重丑死了……名称品类系列那边字好像很小"）：
+   · 值去掉 500 字重、回到 16px 常规 —— 加半档重量在中文屏上就是"发胖"，确实难看；
+   · 标签 13 → 14px：他要的就是标签别比正文小一截，跟值靠拢才不"看着不太舒服"。
+   两边一起放宽，比例自然，不再靠粗细制造层次。 */
+#screen-detail .card label {
+  font-size: 14px;
+}
+#screen-detail .card label input,
+#screen-detail .card label select {
+  font-size: 16px;
+  font-weight: 400;
+}
+#screen-detail .card label .money i {
+  font-size: 14px;
+}
+/* 套装：「售价 + 状态」并排时，状态那格有半格宽，而按钮只有文字那么宽 ——
+   点按钮旁边那半格原来没反应（老板："它感觉在那半里出的，点旁边也可以"）。
+   套装时让开关铺满它那半格，整格都能点。普通商品那边开关是自动宽度，不受影响。 */
+#screen-detail.set #dPanePrice .st-cell > #fStatus.toggle {
+  width: 100%;
+}
+/* 套装：「售价 : 状态」= 2 : 1（2026-11-10 老板：状态按钮占 1/3）。
+   选择器跟原来那两条一模一样，只是排在文件末尾 → 同权重、后写的生效。
+   售价要看金额，给它 2/3；状态只要那一格点得到。
+   ⚠️ 状态 2026-11-14 起住在 .strow 里（库存右边），所以这里按 .st-cell 认它，
+      不能再写成 `.row2 > label` —— 那条现在只剩等级，套装时是空的。 */
+#screen-detail.set #dPanePrice .row3 > label:not(.set-hide) {
+  flex: 2 1 0;
+}
+/* ⚠️ 这里必须写成 `.strow > label.st-cell`、跟上面那条 50% 的权重**完全一样**（2,3,1），
+   靠"排在后面"生效。只写 `.st-cell` 权重低一档，会被 50% 那条压住 ——
+   套装里状态就变成半宽、把售价挤成两半。 */
+#screen-detail.set #dPanePrice .strow > label.st-cell {
+  flex: 1 1 0;
+}
+
+/* ========== 文本格尾部的「✕ 一键清空」（2026-11-14）==========
+   老板的话："能文本输入的地方希望能提供一个叉，选中那里就出现，否则每个字要一个个删"。
+   出现的条件刻意收窄成「**这一格有焦点 且 不为空**」，不是有值就常驻 ——
+   详情页五格全挂 ✕，看着像每格都在报错。
+   只给文本字段（名称/品类/系列/备注）：数字格（进价/售价/库存）故意不挂，
+   误触清掉售价、再被"失焦即存"存成 0，代价比省那几下大。
+   样式走**裸图标**、不加圆底（老板 2026-11-14："那个灰色圆圈有一点多余"）：
+   跟新建子商品面板的 .ncp-x、条件条的 ✕ 一个路子，同一屏里不出现第二种表达。
+   ⚠️ 全局那条 `button{min-height:var(--tap)}` 会把点击区顶成 44px 高，
+      必须写回 min-height:0 —— 这条坑踩过好几次了。 */
+.cf-x {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 400;
+}
+.cf-x.on {
+  display: flex;
+}
+.cf-x:active {
+  color: var(--fg);
+}
+/* 备注是多行：× 贴在第 1 行右边，别跟着沉到框底 */
+.nrow-area > .cf-x {
+  align-self: flex-start;
+  margin-top: 1px;
 }

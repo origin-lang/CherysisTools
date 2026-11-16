@@ -671,6 +671,23 @@
     es.addEventListener("changed", function () {
       tryAutoRefresh(); // 自动刷新；正在打字/不在列表页时退化成「只亮角标」
     });
+    /**
+     * 网页版配置被改了（2026-11-14）：电脑面板上点「一键同步」后，服务会当场重读配置，
+     * 顺手推这个事件。设置页正开着就重画 —— 不然人要退出再进来才看得到，
+     * 还以为是没生效（老板原话：「一键同步没有把配置那块 UI 界面刷新」）。
+     */
+    es.addEventListener("config", function (e) {
+      var what = "";
+      try {
+        what = (JSON.parse(e.data).done || []).join("、");
+      } catch (err) {
+        /* 半截 JSON：只知道"变了"就够了 */
+      }
+      if ($("screen-settings").classList.contains("show")) {
+        renderSettings();
+      }
+      pushLog("ℹ️网页版配置已更新" + (what ? "：" + what : "") + "（不用重启服务）");
+    });
     // 打字时被按住的那次刷新，在离开输入框后补上（focusout 会冒泡，一个监听就够）
     document.addEventListener("focusout", function () {
       setTimeout(function () {
@@ -2416,11 +2433,30 @@
   }
 
   /**
-   * 「服务」卡片里那两行访问地址（老板要的：设置页能直接复制发人）。
+   * 「服务」卡片里那几行访问地址（老板要的：设置页能直接复制发人）。
    *
-   * 内网 = 家里/店里 Wi-Fi 用的，外网 = 手机 4G 或别人家用的，外网那个打开要输密码。
+   * 2026-11-14 分成两种收件人：
+   *   · 内网 = 家里/店里 Wi-Fi 用；
+   *   · 外网 = 员工在外面用（要密码）；
+   *   · 客户目录 = 发**客户**的只读页（同一个域名 + `/c`，只显示在售的编号/名称/封面）。
    * 地址可能很长（外网那串是三词域名），别用 nowrap —— `.kv .v` 已经有 break-all 兜住了。
    */
+  /** 多久以前 → 「刚刚 / 12 分钟前 / 3 小时前 / 2 天前」 */
+  function agoText(ms) {
+    var m = Math.floor(Math.max(0, ms) / 60000);
+    if (m < 1) {
+      return "刚刚";
+    }
+    if (m < 60) {
+      return m + " 分钟前";
+    }
+    var h = Math.floor(m / 60);
+    if (h < 24) {
+      return h + " 小时前";
+    }
+    return Math.floor(h / 24) + " 天前";
+  }
+
   function urlRows(j) {
     var out = "";
     var lan = j && j.lanUrls && j.lanUrls.length ? j.lanUrls[0] : "";
@@ -2437,23 +2473,61 @@
     }
     var t = j && j.tunnel;
     if (t && t.state === "up" && t.url) {
-      out += urlRow("外网", t.url);
+      // 2026-11-14 老板：「不要用外网表示员工，干脆直接些」—— 标签就写全，
+      // 让别人（和他自己）一眼知道哪条发员工、哪条发客户。
+      out += urlRow("员工外网网址", t.url, true);
+      // 客户页路径由服务端给（随机后缀），不要自己拼 "/c"
+      var cpath = (j && j.catalogPath) || "";
+      if (cpath && (!j || j.catalogReady !== false)) {
+        out += urlRow("客户外网网址", t.url + cpath, true);
+      }
+      out +=
+        '<p class="muted small" style="margin:6px 0 0">员工网址：手机/电脑上干活用，要用户名（tiantian）+ 密码；' +
+        "客户网址：发给客户的只读页，只显示在售的编号 / 名称 / 封面。</p>";
     } else if (t && t.state === "starting") {
-      // 开机那几秒会停在这里（隧道要连 Cloudflare）。写一句比什么都不显示好 ——
-      // 不然他刚开机打开设置页会以为"外网这一行没了"。
-      out += '<div class="kvr"><span class="k">外网</span><span class="v muted">正在连接…</span></div>';
+      // ⚠️ 这里要显示后端原话：断开重连时它带着「第几次 / 多少秒后」，
+      //    旧写法一律"正在连接…"把关键信息吞了（面板那边同一个毛病，一起修了）。
+      out +=
+        '<div class="kvr"><span class="k">外网隧道</span><span class="v muted">' +
+        esc(t.error || "正在连接…") +
+        "</span></div>";
     } else if (t && t.state === "error") {
       out +=
-        '<div class="kvr"><span class="k">外网</span><span class="v muted">没开起来：' +
+        '<div class="kvr"><span class="k">外网隧道</span><span class="v muted">没开起来：' +
         esc(t.error || "原因不明") +
+        "</span></div>";
+    } else if (t && t.state === "off") {
+      out += '<div class="kvr"><span class="k">外网隧道</span><span class="v muted">已关闭（配置里 tunnel: false）</span></div>';
+    }
+    // 客户页来过几个人（2026-11-14）：跟隧道开没开无关 —— 手机走内网看设置页也能看到。
+    // 服务端对外网请求会把这一项置空，所以客户自己看不到。
+    var cv = j && j.catalogVisits;
+    if (cv && cv.last) {
+      out +=
+        '<div class="kvr"><span class="k">客户访问</span><span class="v muted">' +
+        "今天 " +
+        (Number(cv.today) || 0) +
+        " 次 · " +
+        agoText(Date.now() - cv.last.t) +
+        (cv.last.dev ? " · " + esc(cv.last.dev) : "") +
+        (cv.last.ip ? " · " + esc(cv.last.ip) : "") +
         "</span></div>";
     }
     return out;
   }
 
-  function urlRow(label, url) {
+  /**
+   * 一行「标签 + 地址 + 复制」。
+   *
+   * `stacked` = 标签单独占一行、地址和按钮在下一行。给「员工外网网址」「客户外网网址」
+   * 这种**六个字的标签**用：手机竖屏只有 375px，六字标签按老写法要吃掉小半行，
+   * 那条 https 地址会被挤成三四行（地址本身断在任意处，看着像乱码）。
+   */
+  function urlRow(label, url, stacked) {
     return (
-      '<div class="kvr urlrow"><span class="k">' +
+      '<div class="kvr urlrow' +
+      (stacked ? " lbl-top" : "") +
+      '"><span class="k">' +
       esc(label) +
       '</span><span class="v">' +
       esc(url) +
@@ -3943,6 +4017,67 @@
         commitDetailField(f);
         a.blur();
       }
+    });
+  }
+
+  /**
+   * 给文本输入格挂一个「× 一键清空」。
+   *
+   * 老板的诉求（2026-11-14）：手机上一格字要一个个删，改个名字得按十几次退格。
+   *
+   * 三条口径：
+   *  ① 只给**文本**字段（名称/品类/系列/备注）。数字格（进价/售价/库存）故意不挂 ——
+   *     误触把售价清空、再被"失焦即存"存成 0，代价比省那几下大得多。
+   *  ② 只在「这一格有焦点 **且** 不为空」时出现，不是有值就常驻：详情页五格全挂 ×，
+   *     看着像每格都在报错。
+   *  ③ 点它时**不许失焦**：pointerdown 先 preventDefault。否则 blur 会先跑一遍
+   *     commitDetailField（把旧值存一次）、清空后又存一次，两次写库还可能先后颠倒。
+   *     清完自己派一个 change，让详情页那套"失焦即存"照常提交；新建页没有 change
+   *     处理，派了也只是一次空转，天然无副作用。
+   */
+  function attachClearButtons(ids) {
+    ids.forEach(function (id) {
+      var el = $(id);
+      if (!el || !el.parentElement) {
+        return;
+      }
+      var host = el.parentElement;
+      if (host.querySelector('.cf-x[data-for="' + id + '"]')) {
+        return; // 重复 init 不重复插
+      }
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cf-x";
+      btn.dataset.for = id;
+      btn.textContent = "✕";
+      btn.setAttribute("aria-label", "清空这一格");
+      host.appendChild(btn);
+
+      function sync() {
+        btn.classList.toggle("on", document.activeElement === el && String(el.value || "") !== "");
+      }
+      el.addEventListener("focus", sync);
+      el.addEventListener("input", sync);
+      el.addEventListener("blur", function () {
+        // 推到下一拍再判：点 × 时 pointerdown 已经把焦点保住了，这里不该当成"失焦"
+        setTimeout(sync, 0);
+      });
+      btn.addEventListener("pointerdown", function (e) {
+        e.preventDefault(); // 保住焦点：键盘别收、也别让 blur 抢在清空前存一次旧值
+      });
+      btn.addEventListener("click", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (String(el.value || "") === "") {
+          return;
+        }
+        el.value = "";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        el.focus();
+        sync();
+      });
+      sync();
     });
   }
 
@@ -5625,6 +5760,9 @@
         wireNoSpaceInput(f[0], FIELD_LABEL[f[1]] || f[1]);
       }
     });
+    // 文本格尾部的「× 一键清空」：详情页四格（名称/品类/系列/备注）+ 新建页三格。
+    // 编号/进价/售价/库存一律不挂 —— 见 attachClearButtons 的注释。
+    attachClearButtons(["fName", "fCategory", "fSeries", "fRemark", "nName", "nCategory", "nSeries"]);
     $("fStatus").onclick = function () {
       var d = state.detail;
       if (!d) {

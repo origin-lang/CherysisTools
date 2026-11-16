@@ -2,17 +2,20 @@ import * as fs from "fs";
 import * as http from "http";
 import * as https from "https";
 import * as path from "path";
+import * as crypto from "crypto";
 import { loadConfig, lanUrls, type ServerConfig } from "./config.js";
 import { createHttpHost, makeRequestSink, PrefsStore } from "./httpHost.js";
 import { EventHub, shouldAnnounceChange, type SseSink } from "./events.js";
 import { SerialQueue } from "./serialQueue.js";
 import { TaskQueue } from "./taskQueue.js";
 import { startTunnel, type TunnelHandle } from "./tunnel.js";
+import { VisitLog } from "./catalogVisits.js";
 import { ensureTlsCert, localHosts } from "./tlsCert.js";
 import { ensureThumb, isArtifactName, listArtifacts, mimeOf, resolveArtifact } from "./liveArtifacts.js";
 import {
   GATE_COOKIE,
   checkTicket,
+  checkUser,
   isFromTunnel,
   listLocks,
   loadLocks,
@@ -80,6 +83,57 @@ function isPlainName(s: string): boolean {
   return !!s && s !== "." && s !== ".." && !/[\\/]/.test(s) && !s.startsWith(".");
 }
 
+/**
+ * 客户目录（外部人员看的只读页，2026-11-14）要不要放行这条路径。
+ *
+ * 老板要的是「发给客户一条链接，点开只能看编号/名称/封面，改不了任何东西」，
+ * 而现有的外网密码是**整站一把锁**（客户不能知道后台密码），所以要给客户目录开一条
+ * **精确路径**的例外。
+ *
+ * ⚠️ 这里刻意写成**白名单 + 全等**，不用 `startsWith("/c")`：
+ * 一旦按前缀放行，`/c/../api/invoke` 这种（或某个没想过的子路径）就跟着免检了，
+ * 等于把写接口的墙一起拆掉。`new URL()` 会规整 `..`，但"规整"这件事不该是唯一防线。
+ */
+
+/**
+ * 客户页挂在哪条路径上。
+ *
+ * ⚠️ **不用固定的 `/c`**（2026-11-14 老板）：员工网址是 `https://xxx.trycloudflare.com`，
+ * 客户是 `.../c` —— 两条只差两个字符，谁要顺嘴试一下"把 c 删掉"，就摸到员工入口了。
+ * 改成一串随机后缀（`/p-3f9a2c71`），两条网址长得毫无关系；猜中的概率跟猜整条域名一样低。
+ *
+ * 值存在 prefs 里，**重启不变** —— 变了就等于把已经发出去的客户链接作废。
+ */
+let catalogMount = "/c"; // main() 启动时按 prefs 覆盖；下面的函数都读这个变量
+
+/**
+ * 客户页那几条静态文件 + 几个只读接口：唯一免掉整站密码/token 检查的一小块。
+ * `/api/liveplan` = 排品页的数据（2026-11-16 老板：客户网址上再开一个「排品」页签，
+ * 只读展示这次直播排版；同一个随机挂载点下，所以同样免密码/token）。
+ */
+function isCatalogPath(p: string): boolean {
+  if (p === "/api/catalog" || p === "/api/catalog/img" || p === "/api/liveplan") {
+    return true;
+  }
+  return (
+    p === catalogMount ||
+    p === catalogMount + "/" ||
+    p === catalogMount + "/index.html" ||
+    p === catalogMount + "/catalog.js" ||
+    p === catalogMount + "/catalog.css"
+  );
+}
+
+/** 客户页那只"来了几个人"的记录（落本机缓存，重启不清零） */
+function clientIp(req: http.IncomingMessage): string {
+  // 隧道进来时真实来源只在 cf-connecting-ip 里（remoteAddress 永远是 cloudflared 自己的 127.0.0.1）
+  const cf = String(req.headers["cf-connecting-ip"] || "").trim();
+  if (cf) {
+    return cf;
+  }
+  return String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+}
+
 function sendJson(res: http.ServerResponse, code: number, body: unknown): void {
   const text = JSON.stringify(body);
   res.writeHead(code, { "Content-Type": MIME[".json"], "Cache-Control": "no-store" });
@@ -131,11 +185,35 @@ async function main(): Promise<void> {
 
   initDB(cfg.storageDir); // 提前打开，好让「库打不开」在启动时就报出来
   const prefs = new PrefsStore(cfg.prefsFile);
+  // 客户页访问记录：只记「时间 / IP / 设备」，不记看过哪个商品（见 catalogVisits.ts）
+  const visits = new VisitLog(path.join(cfg.cacheDir, "catalog-visits.json"));
+  /** 面板/手机要的那一小撮：今天几次 + 最近那一次是谁 */
+  const visitBrief = () => {
+    const last = visits.list(1)[0] || null;
+    return {
+      today: visits.countToday(),
+      last: last ? { t: last.t, dev: last.dev, ip: last.ip } : null,
+    };
+  };
+
+  // 客户页的挂载路径：第一次启动随机生成，之后一直用它（存 prefs，重启不变）。
+  // `/p-` + 8 位十六进制 —— 短、好念、看不出是什么；猜中的概率跟猜整条隧道域名一样低。
+  {
+    const saved = String(prefs.get("catalog_mount", "") || "");
+    if (/^\/p-[0-9a-f]{8}$/.test(saved)) {
+      catalogMount = saved;
+    } else {
+      catalogMount = "/p-" + crypto.randomBytes(4).toString("hex");
+      prefs.update("catalog_mount", catalogMount);
+    }
+  }
 
   // 封禁记录落盘：重启服务不许把 24 小时的锁洗掉（洗掉了这道锁就形同虚设）
   const lockedCount = loadLocks(path.join(cfg.cacheDir, "gate-locks.json"));
   if (lockedCount > 0) {
-    console.log(`🔒 有 ${lockedCount} 个 IP 还在封禁中（错满 10 次密码）。要放人进来：局域网打开网页版 → ⚙ 设置 → 系统配置 →「服务」里点解除`);
+    // 原来是压成一行 100 多字的，终端里一折行就看不出哪句是"该怎么办"了
+    console.log(`🔒 有 ${lockedCount} 个 IP 还在封禁中（错满 10 次密码，从最后一次试错起算 24 小时）`);
+    console.log("   要放人进来：局域网打开网页版 → ⚙ 设置 → 系统配置 →「服务」里点解除");
   }
 
   // 直播样品与进货单导出共用本机偏好 live_out_dir。VS Code 端选过目录，网页端是另一份
@@ -416,15 +494,26 @@ async function main(): Promise<void> {
       res.writeHead(304, { ETag: etag }).end();
       return;
     }
+    // dl=1：按「下载」回（带 Content-Disposition + 文件名）。客户排品页的「下载原图」
+    // 就是借这个参数 —— 同源 <a download> 在安卓上生效，带上这个头之后 iOS/桌面也稳。
+    // 文件名用「编号 + 实际扩展名」；缩略图内容是 webp，扩展名跟着内容走，别照抄源文件。
+    const dlName =
+      url.searchParams.get("dl") === "1"
+        ? encodeURIComponent(code + (size === "full" ? path.extname(file) : ".webp"))
+        : "";
     if (size === "full") {
-      res.writeHead(200, {
+      const head: http.OutgoingHttpHeaders = {
         "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
         "Content-Length": st.size,
         ETag: etag,
         // 见 sendImage 上方 sendThumbHeaders 的注释：必须每次回源校验，否则别的端删/换过的图
         // 会被浏览器拿缓存顶着，显示成旧图。
         "Cache-Control": "private, max-age=0, must-revalidate",
-      });
+      };
+      if (dlName) {
+        head["Content-Disposition"] = "attachment; filename*=UTF-8''" + dlName;
+      }
+      res.writeHead(200, head);
       pipeFile(src, res); // 不能裸 pipe：客户端断开会漏掉文件句柄，详见 pipeFile 的注释
       return;
     }
@@ -442,7 +531,7 @@ async function main(): Promise<void> {
       if (buf.length === 0) {
         throw new Error("缩图失败");
       }
-      res.writeHead(200, {
+      const head: http.OutgoingHttpHeaders = {
         "Content-Type": MIME[".webp"],
         "Content-Length": buf.length,
         ETag: etag,
@@ -452,11 +541,41 @@ async function main(): Promise<void> {
         // 缩略图还省）；变没了就 404，前端 onerror 立刻显示「暂无图片」。
         // 这正是 ETag（上面那个 size-mtime-size）存在的意义 —— 之前的 max-age 让它白有。
         "Cache-Control": "private, max-age=0, must-revalidate",
-      });
+      };
+      if (dlName) {
+        head["Content-Disposition"] = "attachment; filename*=UTF-8''" + dlName;
+      }
+      res.writeHead(200, head);
       res.end(buf);
     } catch (err: any) {
       sendJson(res, 500, { ok: false, error: `缩图失败：${err?.message ?? err}` });
     }
+  }
+
+  /**
+   * 客户目录的静态文件（/c → catalogDir 里的 index.html / catalog.js / catalog.css）。
+   *
+   * 跟 sendStatic 分开写，不是为了代码好看：这两个目录的**读者不同**，
+   * 混用一个函数，早晚会有人顺手把客户页塞进员工那份 publicDir、或者反过来。
+   * `..` 照样挡（虽然上面只允许三个固定文件名，这里再挡一次不亏）。
+   */
+  function sendCatalogStatic(res: http.ServerResponse, rel: string): void {
+    const root = path.resolve(cfg.catalogDir);
+    const fp = path.resolve(root, rel);
+    if (!fp.startsWith(root + path.sep)) {
+      sendJson(res, 403, { ok: false, error: "越界" });
+      return;
+    }
+    if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+      sendJson(res, 404, { ok: false, error: `没有这个文件：${rel}` });
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": MIME[path.extname(fp).toLowerCase()] || "application/octet-stream",
+      // 客户页改版后不想让老缓存顶着：每次回源校验（文件小，代价可以忽略）
+      "Cache-Control": "no-cache",
+    });
+    pipeFile(fp, res);
   }
 
   /** 静态文件：只认 publicDir 里的文件，`..` 一律挡掉 */
@@ -493,7 +612,9 @@ async function main(): Promise<void> {
       // 密码门：**只拦从隧道进来的请求**（有 Cloudflare 的头），局域网与本机照旧放行。
       // 顺序刻意放在 token 之前：没密码连页面都看不到，也就轮不到 token 那层。
       // 判据不能看 remoteAddress —— 请求是 cloudflared 在本机转发的，源地址永远是 127.0.0.1。
-      if (cfg.password && isFromTunnel(req)) {
+      // ⚠️ 客户目录（/c 与 /api/catalog*）**绕过这道门**：客户不可能拿到后台密码，
+      //    它的"钥匙"就是那条随机隧道域名本身（见 isCatalogPath 的说明）。
+      if (cfg.password && isFromTunnel(req) && !isCatalogPath(p)) {
         const ip = String(req.headers["cf-connecting-ip"] || "unknown");
         // 关小黑屋里的人：连"密码对了"都不给过 —— 不然爆破的人照样能试
         const left = lockLeftMs(ip);
@@ -521,7 +642,10 @@ async function main(): Promise<void> {
           } catch {
             /* 不是 JSON 就当没填 */
           }
-          if (String(body?.password ?? "") === cfg.password) {
+          // 2026-11-16 加用户名（写死 tiantian / 甜甜，见 gate.ts STAFF_USERS）：
+          // 老板觉得光一个密码不够。用户名不对 = 失败一次，跟密码错同一个处理（记入限速）。
+          // 报错文案**永远只说"用户名或密码不对"** —— 不告诉来试的人是哪一半错了。
+          if (checkUser(String(body?.user ?? "")) && String(body?.password ?? "") === cfg.password) {
             noteOk(ip);
             res.setHeader("Set-Cookie", ticketCookie(cfg.password));
             sendJson(res, 200, { ok: true });
@@ -535,7 +659,7 @@ async function main(): Promise<void> {
             sendJson(res, 429, { ok: false, error: lockText(justLocked) });
             return;
           }
-          sendJson(res, 401, { ok: false, error: "密码不对" });
+          sendJson(res, 401, { ok: false, error: "用户名或密码不对" });
           return;
         }
         // favicon 不用密码：不然浏览器标签上一直是破图标，看着像网站坏了
@@ -551,7 +675,8 @@ async function main(): Promise<void> {
       }
 
       // 鉴权：配了 token 就要求带上（局域网内可以先不配，见设计稿 §4.4）
-      if (cfg.token) {
+      // 客户目录同样免 token：客户拿不到 token，也不该为了看个目录去学怎么加参数。
+      if (cfg.token && !isCatalogPath(p)) {
         const given =
           req.headers["x-cherysis-token"] === cfg.token || url.searchParams.get("token") === cfg.token;
         if (!given && p.startsWith("/api/")) {
@@ -603,6 +728,14 @@ async function main(): Promise<void> {
           tasks: tasks.status(),
           // 外网访问：面板/手机照这个显示地址，不用再问人今天该发哪个链接
           tunnel: tunnel ? tunnel.status() : null,
+          // 客户页（只读）装没装：没装时面板/手机不该给一条点开是 404 的链接
+          catalogReady: fs.existsSync(path.join(cfg.catalogDir, "index.html")),
+          // 客户页挂在哪个路径上（随机后缀，见 catalogMount）。面板/手机拿它拼完整网址，
+          // 不要自己写 "/c" —— 那个地址已经不存在了。
+          catalogPath: catalogMount,
+          // 客户页来了几个人：**只给内网**。外网来的人（包括客户自己）不该看到
+          // "别的客户什么时候来过" —— 跟下面 gateLocks 是同一个道理。
+          catalogVisits: isFromTunnel(req) ? null : visitBrief(),
           // 内网地址也一起给：手机从外面（4G）打开设置页时，也要能看到"在家该用哪个地址"
           lanUrls: lanUrls(cfg.port),
           // 内网 https 端口（扫码用）：0 = 没开。前端在 http 页面上点扫码时拿它拼出
@@ -616,6 +749,52 @@ async function main(): Promise<void> {
 
       if (p === "/api/events") {
         openEvents(req, res, url);
+        return;
+      }
+
+      // 让**正在跑的**服务重新读一遍配置文件（2026-11-14）。
+      //
+      // 为什么需要：面板「一键同步」只写了磁盘上的 cherysis-server.config.json，
+      // 运行中的进程用的还是启动时那份cfg → 网页版设置页一直显示旧路径，
+      // 非要「停止服务 → 启动网页版」才变。老板原话：「这个也要改」。
+      //
+      // ⚠️ 只给本机：这是"改自己配置"的口子，外网一律不给（密码门本来也会先拦一道，
+      //    这里是第二道 —— 万一以后有人把白名单放宽了，也不会顺手把它开放出去）。
+      // ⚠️ 只重载**同步会写的那两项**（数据目录 / 图片目录）。端口、密码这些改不了运行中的
+      //    进程，照旧要重启 —— 面板那边也一直是这么提示的。
+      if (p === "/api/reload-paths") {
+        if (isFromTunnel(req)) {
+          sendJson(res, 403, { ok: false, error: "只给本机用" });
+          return;
+        }
+        const next = loadConfig(process.argv.slice(2));
+        const done: string[] = [];
+        const samePath = (a: string, b: string): boolean =>
+          path.resolve(a || "").toLowerCase() === path.resolve(b || "").toLowerCase();
+        if (!samePath(next.imageDir, cfg.imageDir)) {
+          cfg.imageDir = next.imageDir;
+          done.push("图片目录");
+        }
+        if (!samePath(next.storageDir, cfg.storageDir)) {
+          // 换库只能"先关再开"：已经准备好的那批语句全都指着旧文件。
+          // 中途有请求在读也没关系 —— 它们是同步的，不会插在 close 和 init 中间。
+          try {
+            closeDB();
+          } catch {
+            /* 关不掉就硬开，反正下面的 initDB 会自己建 */
+          }
+          initDB(next.storageDir);
+          cfg.storageDir = next.storageDir;
+          done.push("数据目录");
+        }
+        // 通知所有开着页面的设备（2026-11-14 老板："一键同步没有把配置那块 UI 界面刷新"）。
+        // 手机/网页版的设置页只在"进页面"或收到事件时才重画 —— 人在那一页上干等着是看不到变化的。
+        hub.publish({ event: "config", data: { done } });
+        if (done.indexOf("数据目录") >= 0) {
+          // 换库了：手机列表上还是旧库的数据，得让它们重新拉一遍
+          publishChanged("");
+        }
+        sendJson(res, 200, { ok: true, done });
         return;
       }
 
@@ -651,6 +830,112 @@ async function main(): Promise<void> {
         const dir = resolveImgDir();
         const names = dir ? listImageFiles(path.join(dir, code)) : [];
         sendJson(res, 200, { ok: true, code, names });
+        return;
+      }
+
+      // ===== 客户目录（外部人员，2026-11-14）=====
+      // 只读、字段白名单、只在售。**绝不复用 /api/invoke** —— 那边挂着写动作，
+      // 一旦让外部人摸到，改价/下架/删图全都能干。
+      if (p === "/api/catalog") {
+        // 走 getProducts() 这个既有出口，不自己写 SQL：字段口径、排序习惯都跟电脑端一致，
+        // 以后 products 表加列也不会在这里漏掉（这里只**挑**三样出去，多加列不会漏出去）。
+        const items = getDB()
+          .getProducts()
+          .filter((it) => Number(it.status) === 0)
+          .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+          .map((it) => ({
+            code: it.code,
+            name: it.name,
+            // 「有没有图」不在这里逐个查：几百个商品 stat 一遍，共享盘上要一两秒。
+            // 交给前端 <img onerror> 兜 —— 没图就显示占位块。
+            cover: "/api/catalog/img?code=" + encodeURIComponent(it.code),
+          }));
+        sendJson(res, 200, {
+          ok: true,
+          total: items.length,
+          // 客户页底部写「数据更新于 …」用，也方便对着电脑上的改动核对
+          updatedAt: rev.at,
+          items,
+        });
+        return;
+      }
+
+      if (p === "/api/catalog/img") {
+        const code = url.searchParams.get("code") || "";
+        if (!isPlainName(code)) {
+          sendJson(res, 400, { ok: false, error: "编号不合法" });
+          return;
+        }
+        // 只放**在售**商品的图：目录里没出现的下架款，不该靠猜编号就能把图翻出来。
+        const prod = getDB().getProductByCode(code);
+        if (!prod || Number(prod.status) === 1) {
+          sendJson(res, 404, { ok: false, error: "没有这件商品" });
+          return;
+        }
+        // 默认缩略图（512 方图，列表/排品格子用）；`size=full` = 原图（客户点「下载原图」
+        // 才走这条，一张几 MB，不该在页面里批量加载）；`dl=1` 让浏览器按下载处理。
+        // 都复用 sendImage 那一条路：ETag、缓存、流式回原文件全是现成的，不另写一套。
+        const size = url.searchParams.get("size") === "full" ? "full" : "thumb";
+        const dl = url.searchParams.get("dl") === "1" ? "&dl=1" : "";
+        await sendImage(
+          req,
+          res,
+          new URL(
+            `http://local/api/image?code=${encodeURIComponent(code)}&size=${size}${dl}`,
+          ),
+        );
+        return;
+      }
+
+      // ===== 客户排品页（2026-11-16，只读）=====
+      // 把 live_plan 这次的排版原样给出去：组号 + 槽位 + 编号/名称/封面/原图下载。
+      // 口径与 /api/catalog 一致：**库里没有的编号、已下架的款都不出现** —— 排品表允许
+      // 存"库里没有"的格子（手机端标红那种），那种格子在这条接口里等于不存在。
+      // 依然是纯读：不写库、不碰目录写操作；缩略图/原图都走上面那条 /api/catalog/img。
+      if (p === "/api/liveplan") {
+        const byCode = new Map<string, { name: string; onSale: boolean }>();
+        for (const it of getDB().getProducts()) {
+          byCode.set(it.code, { name: String(it.name || ""), onSale: Number(it.status) === 0 });
+        }
+        const imgDir = resolveImgDir();
+        const groups = new Map<
+          number,
+          Array<{ slot_no: number; code: string; name: string; cover: string; dl: string; hasImg: boolean }>
+        >();
+        for (const r of getDB().getLivePlan()) {
+          const prod = byCode.get(r.code);
+          // 槽位 0 是"空组占位行"（手机端那套），不是真格子，跳过
+          if (!prod || !prod.onSale || r.slot_no < 1 || r.slot_no > 9) {
+            continue;
+          }
+          let cells = groups.get(r.group_no);
+          if (!cells) {
+            cells = [];
+            groups.set(r.group_no, cells);
+          }
+          const q = encodeURIComponent(r.code);
+          cells.push({
+            slot_no: r.slot_no,
+            code: r.code,
+            name: prod.name,
+            cover: "/api/catalog/img?code=" + q,
+            dl: "/api/catalog/img?code=" + q + "&size=full&dl=1",
+            // 排品就几十款，逐个 stat 一遍可以接受（/api/catalog 几百款才故意不查）。
+            // 没图的商品不给「下载原图」入口，免得客户点了拿到 404。
+            hasImg: imgDir ? listImageFiles(path.join(imgDir, r.code)).length > 0 : false,
+          });
+        }
+        const groupNos = [...groups.keys()].sort((a, b) => a - b);
+        const out = groupNos.map((g) => {
+          const cells = groups.get(g)!.sort((a, b) => a.slot_no - b.slot_no);
+          return { groupNo: g, cells };
+        });
+        sendJson(res, 200, {
+          ok: true,
+          groups: out,
+          total: out.reduce((n, g) => n + g.cells.length, 0),
+          updatedAt: rev.at,
+        });
         return;
       }
 
@@ -783,6 +1068,26 @@ async function main(): Promise<void> {
         return;
       }
 
+      // 客户页的静态文件：单独一个目录、单独的**白名单**（来路只有那三个文件）。
+      // 挂载点是随机的（见 catalogMount），所以一律按"剥掉前缀"算文件名，不再写死 /c。
+      if (p === catalogMount) {
+        // 让页面里的相对路径（./catalog.css）有东西可依：先跳到带斜杠的那条
+        res.writeHead(302, { Location: catalogMount + "/", "Cache-Control": "no-store" });
+        res.end();
+        return;
+      }
+      if (p === catalogMount + "/" || p === catalogMount + "/index.html") {
+        // 有人打开客户页 = 一次访问。只记这一处：里面的 /api/catalog、图片请求都是
+        // 同一次打开带出来的，全记就成了"一个人来了 60 次"。
+        visits.record(clientIp(req), String(req.headers["user-agent"] || ""));
+        sendCatalogStatic(res, "index.html");
+        return;
+      }
+      if (p === catalogMount + "/catalog.js" || p === catalogMount + "/catalog.css") {
+        sendCatalogStatic(res, p.slice(catalogMount.length + 1));
+        return;
+      }
+
       // 其余当静态文件；/ 给 index.html
       sendStatic(res, p === "/" ? "index.html" : p.replace(/^\/+/, ""));
     })().catch((err: any) => {
@@ -802,10 +1107,10 @@ async function main(): Promise<void> {
   server.on("error", (err: any) => {
     if (err && err.code === "EADDRINUSE") {
       console.error("");
-      console.error(`[端口被占用] ${cfg.port} 上已经有一个服务在跑了。`);
+      console.error(`⚠️ 端口被占用：${cfg.port} 上已经有一个服务在跑了。`);
       console.error(`   · 如果就是它：浏览器直接开 http://localhost:${cfg.port} 就能用；`);
       console.error("   · 如果想重启：先双击仓库根的「停止服务.cmd」，再双击「启动网页版.cmd」。");
-      console.error("   （端口被占时这里**不会**打印外网地址 —— 那条隧道属于正在跑的那个实例）");
+      console.error("   · 这里不会打印外网网址 —— 那条隧道属于正在跑的那个实例。");
       console.error("");
       process.exit(1);
     }
@@ -813,50 +1118,78 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
+  // 客户目录页在不在（打包后 src/webview/catalog 要跟着走）。不在就**别打印客户网址** ——
+  // 打一个点开是 404 的链接，比不打更糟。
+  const catalogOk = fs.existsSync(path.join(cfg.catalogDir, "index.html"));
+
   server.listen(cfg.port, cfg.host, () => {
     const urls = lanUrls(cfg.port);
-    console.log("🔧Cherysis 网页版服务已启动");
-    console.log(`   数据目录：${cfg.storageDir}`);
-    console.log(`   图片目录：${cfg.imageDir || "（未配置！图片相关的功能会报错）"}`);
-    console.log(`   本机缓存：${cfg.cacheDir}`);
-    console.log(`   本机访问：http://localhost:${cfg.port}${cfg.token ? `/?token=${cfg.token}` : ""}`);
+    const qs = cfg.token ? `/?token=${cfg.token}` : "";
+    console.log("🔧 Cherysis 网页版服务已启动");
+    console.log("");
+    console.log(`   数据目录  ${cfg.storageDir}`);
+    console.log(`   图片目录  ${cfg.imageDir || "（未配置！图片相关的功能会报错）"}`);
+    console.log(`   本机缓存  ${cfg.cacheDir}`);
+    console.log("");
+    console.log("📶 内网（要连同一个 Wi-Fi）");
+    console.log(`   本机      http://localhost:${cfg.port}${qs}`);
     for (const u of urls) {
-      console.log(`   手机访问：${u}${cfg.token ? `/?token=${cfg.token}` : ""}`);
+      console.log(`   手机      ${u}${qs}`);
     }
     if (urls.length === 0) {
       console.log("   （没找到局域网地址：检查网卡/防火墙）");
     }
     if (!cfg.imageDir) {
-      console.log("⚠️没配图片根目录：加 --image-dir=D:\\商品图片，或在 cherysis-server.config.json 里写 imageDir");
+      console.log("⚠️ 没配图片根目录：加 --image-dir=D:\\商品图片，或在 cherysis-server.config.json 里写 imageDir");
+    }
+    if (cfg.httpsPort > 0) {
+      // 地址是**算出来的**，不用等 https 真起来：在这儿一起打印，内网块才不会被后面的
+      // 「⏳ 外网」从中间截断。端口真被占的话，下面紧跟一条警告，不会误导读者的。
+      for (const u of lanUrls(cfg.httpsPort)) {
+        console.log(
+          `   扫码用    ${u.replace(/^http:/, "https:")}${qs}   ← 只有调摄像头才用（首次打开点「继续访问」）`,
+        );
+      }
     }
 
-    // 外网访问：地址是 Cloudflare 临时分配的、**每次重启都变**，
-    // 所以只能由这里打印（别人手上那个链接用不了就该重新发这一个）。
+    // 外网：地址是 Cloudflare 临时分配的，**只有服务进程自己知道**，所以只能由这里打印。
+    // ⚠️ 两条网址的差别必须打清楚（2026-11-14 老板："不要用外网表示员工，干脆直接些"）：
+    //    员工网址 = 能改库、要密码；客户网址 = /c、只读、不要密码。
     tunnel = startTunnel({
       port: cfg.port,
       cacheDir: cfg.cacheDir,
       enabled: cfg.tunnel,
       onChange: (s) => {
         if (s.state === "up") {
-          const full = cfg.token ? `${s.url}/?token=${cfg.token}` : s.url;
           console.log("");
-          console.log("☁️  外网访问（外面的人直接开这个，手机电脑都不用装东西）：");
-          console.log(`    ${full}`);
+          console.log("☁️ 外网（地址只在重启电脑或隧道崩了时才换，平常重启服务不变）");
+          console.log(`   员工网址  ${s.url}${qs}`);
+          // ⚠️ 客户网址**绝不能带 token**：/c 那条路本来就不校验 token，
+          //    带上等于把「能改库」的钥匙一起发给客户。
           console.log(
-            cfg.password
-              ? `    🔒 密码：${cfg.password}（外面的人输一次，记 30 天；别把这个窗口截图发出去）`
-              : "    ⚠️ 没设密码：谁拿到这个链接谁就能改库 —— 在 cherysis-server.config.json 里加一行 " +
-                  '"password": "你的密码"，再重启服务（这个窗口）即可上锁',
+            catalogOk
+              ? `   客户网址  ${s.url}${catalogMount}`
+              : `   客户网址  （没打出来：找不到 ${path.join(cfg.catalogDir, "index.html")}）`,
           );
-          console.log("    ⚠️地址只在重启电脑或隧道崩了时才换；平常重启服务不变");
+          if (cfg.password) {
+            console.log(`   密码      ${cfg.password}`);
+            console.log("             ↑ 员工网址进去输一次（记 30 天）；别把这个窗口截图发出去");
+          } else {
+            console.log("   密码      （没设！谁拿到员工网址谁就能改库）");
+            console.log('             加一行 "password": "你的密码" 到 cherysis-server.config.json，再重启服务');
+          }
           console.log("");
         } else if (s.state === "error") {
-          console.log(`☁️  外网访问没开起来：${s.error}`);
+          console.log("");
+          console.log(`☁️ 外网没开起来：${s.error}`);
+          console.log("");
         }
       },
     });
     if (tunnel.status().state === "starting") {
-      console.log("   外网访问：正在连 Cloudflare…（约 5~15 秒，连上会把地址和密码打在这里）");
+      console.log("");
+      // 用 ⏳ 而不是 ☁️：连上之后还会打一整块 ☁️ 的，两个同图标会像"打了两遍"
+      console.log("⏳ 外网：正在连 Cloudflare…（约 5~15 秒，连上会把两个网址和密码打在这里）");
     }
 
     // 内网 https（方案 B，2026-10-19）：自签证书 + 另开端口。
@@ -876,13 +1209,8 @@ async function main(): Promise<void> {
           }
           console.log(`⚠️ 内网 https 出错：${err?.message ?? err}`);
         });
-        tlsServer.listen(cfg.httpsPort, cfg.host, () => {
-          console.log("   📷 手机扫码用（https 才能开摄像头，首次打开点「继续访问」）：");
-          for (const u of lanUrls(cfg.httpsPort)) {
-            console.log(`      ${u.replace(/^http:/, "https:")}${cfg.token ? `/?token=${cfg.token}` : ""}`);
-          }
-          console.log(`      （667 的 http 照旧能用，其他功能不用换地址；不想开这个端口就在配置里写 "httpsPort": 0）`);
-        });
+        // 地址已经在「📶 内网」块里打过了，这里不用再挂 listen 回调
+        tlsServer.listen(cfg.httpsPort, cfg.host);
       }
     }
   });
@@ -907,6 +1235,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: any) => {
-  console.error(`❌服务启动失败：${err?.message ?? err}`);
+  console.error(`❌ 服务启动失败：${err?.message ?? err}`);
   process.exit(1);
 });

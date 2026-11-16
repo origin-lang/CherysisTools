@@ -1,0 +1,201 @@
+/* 手机版「点单排款」的样式 —— **独立功能文件**，2026-11-16。
+   挂在直播屏（#screen-live）里、跟排品表切着看的第二个视图：
+   逻辑在 liveorder.js、骨架在 index.html 的 #loSeg + #loView。
+   想整体摘掉：删本文件 + liveorder.js + index.html 里那块骨架 + head 一行 link + 末尾一行 script。
+
+   口径（老板 2026-11-16 原话）：「添加的功能 比如编号 A351 然后就添加到列表里，
+   先填的先在前面，相同的则不再加入但可以给个提示。没有编号的已提示。
+   过完一个可以点击后就置灰。列表的话显示商品图片，左边图片，右边编号名称，像小卡片一样。 */
+
+/* ---------- 一、直播屏内页签（大胶囊，跟进货单/筛选那套同一口径） ---------- */
+.lo-seg {
+  display: flex;
+  gap: 8px;
+  margin-bottom: var(--pad);
+}
+.lo-seg button {
+  flex: 1;
+  height: 40px;
+  min-height: 0; /* 全局 button{min-height:var(--tap)} 会顶掉它，必须压回去 */
+  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.lo-seg button.on {
+  color: #fff; /* --brand 是深色，实心绿上写字一律白（别拿 --brand 当字色） */
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
+/* ---------- 二、加入行（输入编号 + 加入） ----------
+   ⚠️ 2026-11-16 下午老板：「不能随着我列表越来越长就顶到上面去了」——
+   原来它跟在列表上面一起滚，点单加到十几条时输入框就被顶出屏幕了。
+   现在**固定在底部 tab 栏上面**（跟排品那条 .lv-addbar 同一位置同一套口径，
+   两者互斥：切到点单时那条藏起来，这条露出来），直播时拇指也够得着。
+   内容区已有的 padding-bottom:64px 正好给它让位（见 live.css #screen-live .content）。 */
+.lo-addbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  gap: 8px;
+  padding: 8px var(--pad);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.lo-addbar input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 16px; /* ⚠️⚠️ 必须 16px 起：小了 iOS 一聚焦整页放大 */
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.lo-addbar button {
+  flex: none;
+  min-height: 0;
+  height: 44px;
+  padding: 0 18px;
+}
+/* 固定条自己写了 display:flex，[hidden] 要显式补（这条坑本项目栽过三次） */
+.lo-addbar[hidden] {
+  display: none;
+}
+
+/* ---------- 三、点单卡片（左图右编号名称） ---------- */
+.lo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lo-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.lo-card:active {
+  background: var(--soft);
+}
+.lo-card .lo-img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  background: var(--soft);
+  border-radius: 8px;
+  object-fit: cover;
+}
+.lo-card .lo-info {
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+.lo-card .lo-code {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+}
+.lo-card .lo-name {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 移出 ✕：小、灰、不抢戏 —— 点它才是删，点卡片主体只是置灰/还原 */
+.lo-card .lo-x {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: var(--muted);
+  border-radius: 8px;
+}
+/* 累计次数（老板要的"急迫性"）：同一个编号被点了几次。
+   ⭐ 只看首次加入的位置排序，这个数字**不影响顺序**；1 次不显示（满屏 ×1 是噪音）。 */
+.lo-card .lo-qty {
+  flex: none;
+  min-width: 30px;
+  height: 24px;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--brand);
+  border-radius: 999px;
+}
+.lo-card .lo-x:active {
+  color: #b42318;
+  background: var(--soft);
+}
+/* 讲完 = 置灰（可反悔：再点一下就还原，所以不删行、不涂死） */
+.lo-card.done {
+  background: var(--soft);
+}
+.lo-card.done .lo-img {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.lo-card.done .lo-code {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.lo-card.done .lo-name {
+  opacity: 0.6;
+}
+
+/* ---------- 四、计数行 + 清空（要点两次才真清） ---------- */
+.lo-meta {
+  margin: 0 0 8px;
+}
+.lo-clear {
+  width: 100%;
+  min-height: 0;
+  height: 40px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: #b42318;
+  background: transparent;
+  border: 1px dashed #b42318;
+  border-radius: 10px;
+}
+.lo-clear.armed {
+  color: #fff;
+  background: #b42318;
+  border-style: solid;
+}
+
+/* ⚠️ 凡自己写了 display 的元素，[hidden] 都要显式补 display:none（.grid/.pager 栽过两回）：
+   切页签时要藏的 #liveGroups(.lv-groups=flex) 和排品表底栏 .lv-addbar(flex) 都在这里补。 */
+.lv-groups[hidden] {
+  display: none;
+}
+.lv-addbar[hidden] {
+  display: none;
+}
+#screen-live .lv-sub[hidden] {
+  display: none;
+}
+.lo-clear[hidden] {
+  display: none;
+}

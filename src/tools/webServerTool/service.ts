@@ -86,11 +86,17 @@ export function buildDefaultConfig(storageDir: string, imageDir = ""): ServerCon
     // 有 password 那一行；同事那边是自动生成的 —— 只有三项，压根不知道还有密码这回事，
     // 于是开了外网隧道、门禁是空的。JSON 里加注释不合法，所以注释只能靠 `//xxx` 这种键
     // （服务端 readConfigFile 会把它当普通键读进去、没人用，无害；示例文件里一直是这么写的）。
-    password: "",
+    //
+    // 2026-11-14 老板：「弄个内部人员的初始密码吧，比如 1997，否则怕他们忘记改了」。
+    // 原来默认是空串 = 门禁根本没开，装好就能用但一点不设防；给个固定初始值，
+    // 至少"有密码这回事"从第一天就成立，他想起来要改的时候有地方改（面板「外网密码」）。
+    // ⚠️ 这是个**公开的默认值**，只防"随手点开"，真要防人必须让他改掉。
+    password: "1997",
     tunnel: true,
     "//password":
-      "外网密码。留空 = 不开门禁（谁拿到隧道链接谁就能改库）；填了只拦从 Cloudflare 隧道进来的请求，" +
-      "同一局域网扫码/输 IP 进来的不弹密码。改完要重启服务才生效；启动窗口会打成「🔒 密码：xxx」",
+      "外网密码（初始值 1997，**建议改掉**）。留空 = 不开门禁（谁拿到隧道链接谁就能改库）；" +
+      "填了只拦从 Cloudflare 隧道进来的请求，同一局域网扫码/输 IP 进来的不弹密码。" +
+      "改完要重启服务才生效；启动窗口会把它打出来",
   };
   return cfg;
 }
@@ -240,13 +246,21 @@ export interface ServerStatus {
   ip: string;
   /** 外网访问的状态（服务没跑 / 没开隧道时为 null） */
   tunnel?: TunnelBrief | null;
+  /** 客户页的访问情况（服务没跑时为 null；外网请求拿不到，见 pingVisits） */
+  visits?: VisitBrief | null;
 }
 
-/** 外网地址那点信息：面板只需要"能不能给地址、给的哪个、为什么没有" */
+/** 外网地址那点信息：面板只需要"能不能给地址、给的哪个、为什么没有、连了多久" */
 export interface TunnelBrief {
   state: "off" | "starting" | "up" | "error";
   url: string;
   error: string;
+  /** 这一条隧道是什么时候连上的（毫秒时间戳，0 = 还没连上）。
+   *  面板用它显示"在线 1 小时 20 分" —— 隧道断了地址会换，这个时长是唯一能看出来的线索。 */
+  since: number;
+  /** 客户页挂在哪个路径上（随机后缀，如 `/p-3f9a2c71`）。面板拿它拼客户完整网址，
+   *  **不要自己写 "/c"** —— 那个地址已经不存在了（2026-11-14 改成随机后缀）。 */
+  catalogPath: string;
 }
 
 /**
@@ -256,7 +270,8 @@ export interface TunnelBrief {
  * 只有它知道当前这一个是哪个；面板再去猜就会出现"面板显示的和真的不一样"。
  * 服务没跑 / 没开隧道时返回 null，面板就那行不显示。
  */
-export function pingTunnel(port: number, token: string): Promise<TunnelBrief | null> {
+/** 问一次 `/api/ping`，把整个 JSON 拿回来（隧道、访问记录都在这一个包里） */
+function pingJson(port: number, token: string): Promise<any | null> {
   return new Promise((resolve) => {
     if (!port) {
       resolve(null);
@@ -278,17 +293,7 @@ export function pingTunnel(port: number, token: string): Promise<TunnelBrief | n
         });
         res.on("end", () => {
           try {
-            const j = JSON.parse(buf);
-            const t = j && j.tunnel;
-            if (!t) {
-              resolve(null);
-              return;
-            }
-            resolve({
-              state: t.state === "up" || t.state === "starting" || t.state === "error" ? t.state : "off",
-              url: typeof t.url === "string" ? t.url : "",
-              error: typeof t.error === "string" ? t.error : "",
-            });
+            resolve(JSON.parse(buf));
           } catch {
             resolve(null); // 回的不是 JSON（多半是别的程序占着端口）
           }
@@ -300,6 +305,95 @@ export function pingTunnel(port: number, token: string): Promise<TunnelBrief | n
       req.destroy();
       resolve(null);
     });
+  });
+}
+
+export async function pingTunnel(port: number, token: string): Promise<TunnelBrief | null> {
+  const j = await pingJson(port, token);
+  const t = j && j.tunnel;
+  if (!t) {
+    return null;
+  }
+  return {
+    state: t.state === "up" || t.state === "starting" || t.state === "error" ? t.state : "off",
+    url: typeof t.url === "string" ? t.url : "",
+    error: typeof t.error === "string" ? t.error : "",
+    since: typeof t.since === "number" ? t.since : 0,
+    // 客户页路径在 ping 的**顶层**（不在 tunnel 里）：它是"服务的事"，
+    // 跟"这条隧道连没连上"是两回事
+    catalogPath: typeof j.catalogPath === "string" ? j.catalogPath : "",
+  };
+}
+
+/** 客户页来过几个人（2026-11-14）：面板/手机上的「今天 3 次，最近 3 分钟前 · iPhone」 */
+export interface VisitBrief {
+  today: number;
+  last: { t: number; dev: string; ip: string } | null;
+}
+
+export async function pingVisits(port: number, token: string): Promise<VisitBrief | null> {
+  const j = await pingJson(port, token);
+  const v = j && j.catalogVisits;
+  // 服务端对外网请求会把这一项置成 null（不许客户看到别人的访问），所以这里也要判
+  if (!v || typeof v.today !== "number") {
+    return null;
+  }
+  const l = v.last;
+  return {
+    today: v.today,
+    last:
+      l && typeof l.t === "number"
+        ? { t: l.t, dev: String(l.dev || "其他"), ip: String(l.ip || "") }
+        : null,
+  };
+}
+
+/**
+ * 让**正在跑的**服务重读配置文件（2026-11-14）。
+ *
+ * 起因：面板「一键同步」只写了磁盘上的配置，运行中的进程还拿着启动时那份 →
+ * 网页版设置页一直显示旧路径，非要「停止服务 → 启动网页版」才变。老板要求改掉。
+ *
+ * 返回 `null` = 服务没回话（没跑 / 版本太旧不认这个接口）→ 调用方提示"要重启"。
+ * 返回 `[]` = 通了但没有任何一项需要改（同步的内容和线上本来就一致）。
+ */
+export function reloadPaths(port: number, token: string): Promise<string[] | null> {
+  return new Promise((resolve) => {
+    if (!port) {
+      resolve(null);
+      return;
+    }
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/api/reload-paths",
+        method: "POST",
+        timeout: 2000,
+        headers: token ? { "x-cherysis-token": token } : {},
+      },
+      (res) => {
+        let buf = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: string) => {
+          buf += c;
+        });
+        res.on("end", () => {
+          try {
+            const j = JSON.parse(buf);
+            resolve(j && j.ok ? (Array.isArray(j.done) ? j.done.map(String) : []) : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    req.on("error", () => resolve(null));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.end();
   });
 }
 
@@ -325,7 +419,18 @@ export async function serverStatusAsync(extDir: string): Promise<ServerStatus & 
   const s = serverStatus(extDir);
   s.running = await portInUse(s.port);
   // 只有服务真在跑才问隧道：没跑时这一问必然超时，白等 1.5 秒
-  s.tunnel = s.running ? await pingTunnel(s.port, s.cfg?.token || "") : null;
+  if (s.running) {
+    // 两个都问同一条 /api/ping，串着问最坏要等 3 秒 → 并行
+    const [t, v] = await Promise.all([
+      pingTunnel(s.port, s.cfg?.token || ""),
+      pingVisits(s.port, s.cfg?.token || ""),
+    ]);
+    s.tunnel = t;
+    s.visits = v;
+  } else {
+    s.tunnel = null;
+    s.visits = null;
+  }
   return s;
 }
 

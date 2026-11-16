@@ -13,38 +13,117 @@
     vscode.postMessage(Object.assign({ toolName: TOOL }, msg));
   }
 
-  var state = { running: false, autostart: false, url: "", tunnelUrl: "" };
+  var state = { running: false, autostart: false, url: "", tunnelUrl: "", catalogUrl: "" };
 
   /**
-   * 外网地址那一行。
+   * 把毫秒数说成人话（"在线 1 小时 20 分"）。
+   * 只到"分"就够 —— 这一行是让人判断"是不是刚断过"，不需要精确到秒。
+   */
+  function durText(ms) {
+    var m = Math.floor(Math.max(0, ms) / 60000);
+    if (m < 1) {return "刚刚连上";}
+    if (m < 60) {return m + " 分钟";}
+    var h = Math.floor(m / 60);
+    if (h < 24) {return h + " 小时 " + (m % 60 ? (m % 60) + " 分" : "");}
+    return Math.floor(h / 24) + " 天 " + (h % 24) + " 小时";
+  }
+
+  /**
+   * 隧道状态 + 两条链接（2026-11-14 重写）。
    *
-   * ⚠️ 这个地址是 Cloudflare 每次现分配的，**服务一重启就换**，所以：
-   * - 只显示服务刚给的那一个（`/api/ping` 里的 tunnel.url），不许自己拼、不许存文件下次用 ——
-   *   存下来的那个下次一定是死的，比不显示更坑；
-   * - 没拿到地址时不显示空行，直接写清"正在连接"或"没开起来 + 原因"。
+   * ⚠️ 旧版把 `starting` 一律写成「正在连接…（一般 5~10 秒）」，
+   *    可后端在断开重连时给的 `error` 是「隧道断了，30 秒后重连（第 3 次）」——
+   *    这句被吞掉之后，面板永远在说"再等 5 秒"，而地址其实早换了、客户手里的链接已经废了。
+   *    现在原样显示后端的话。
+   *
+   * 地址只认服务刚给的那一个（不许自己拼、不许存文件下次用）：quick tunnel 的域名是
+   * Cloudflare 现分配的，存下来的下次一定是死的。客户链接 = 同一个域名 + `/c`。
    */
   function renderTunnel(t) {
-    var row = $("wsTunnelRow");
-    var copy = $("wsTunnelCopyBtn");
-    var open = $("wsTunnelOpenBtn");
-    if (!t || t.state === "off") {
+    var stRow = $("wsTunRow");
+    var inner = $("wsTunnelRow");
+    var cat = $("wsCatalogRow");
+    state.tunnelUrl = "";
+    state.catalogUrl = "";
+    if (!t) {
+      stRow.style.display = "none";
+      inner.style.display = "none";
+      cat.style.display = "none";
+      return;
+    }
+    var dot = $("wsTunDot");
+    var txt = $("wsTunText");
+    stRow.style.display = "";
+    var up = t.state === "up" && !!t.url;
+    if (up) {
+      dot.className = "ws-dot up";
+      txt.textContent = "在线" + (t.since ? "，" + durText(Date.now() - t.since) : "");
+    } else if (t.state === "starting") {
+      dot.className = "ws-dot warn";
+      txt.textContent = t.error || "正在连接…（一般 5~10 秒）";
+    } else if (t.state === "error") {
+      dot.className = "ws-dot off";
+      txt.textContent = "没开起来：" + (t.error || "原因不明");
+    } else {
+      dot.className = "ws-dot off";
+      txt.textContent = t.error || "已关闭";
+    }
+
+    if (!up) {
+      inner.style.display = "none";
+      cat.style.display = "none";
+      return;
+    }
+    state.tunnelUrl = t.url;
+    // 客户页地址由服务端给（随机后缀），这里只负责拼 —— 写死 "/c" 的话，
+    // 服务端一换挂载点，面板就会显示一条 404 的链接
+    state.catalogUrl = t.catalogPath ? t.url + t.catalogPath : "";
+    inner.style.display = "";
+    cat.style.display = state.catalogUrl ? "" : "none";
+    $("wsTunnelUrl").textContent = t.url;
+    $("wsCatalogUrl").textContent = state.catalogUrl;
+  }
+
+  /** 多久以前 → 「刚刚 / 12 分钟前 / 3 小时前 / 2 天前」 */
+  function ago(ms) {
+    const m = Math.floor(Math.max(0, ms) / 60000);
+    if (m < 1) {
+      return "刚刚";
+    }
+    if (m < 60) {
+      return m + " 分钟前";
+    }
+    const h = Math.floor(m / 60);
+    if (h < 24) {
+      return h + " 小时前";
+    }
+    return Math.floor(h / 24) + " 天前";
+  }
+
+  /**
+   * 客户页的访问情况（2026-11-14）：「今天 3 次 · 3 分钟前 · iPhone · 113.87.x.x」。
+   * 服务没跑 / 拿不到（外网请求会被服务端置空）就整行收起来，别摆一个空壳。
+   */
+  function renderVisits(v) {
+    const row = $("wsVisitRow");
+    const txt = $("wsVisitText");
+    if (!row || !txt) {
+      return;
+    }
+    if (!v) {
       row.style.display = "none";
-      state.tunnelUrl = "";
       return;
     }
     row.style.display = "";
-    if (t.state === "up" && t.url) {
-      state.tunnelUrl = t.url;
-      $("wsTunnelUrl").textContent = t.url;
-      copy.style.display = "";
-      open.style.display = "";
+    if (!v.last) {
+      txt.textContent = "还没人来过";
       return;
     }
-    state.tunnelUrl = "";
-    $("wsTunnelUrl").textContent =
-      t.state === "starting" ? "正在连接…（一般 5~10 秒）" : "没开起来：" + (t.error || "原因不明");
-    copy.style.display = "none";
-    open.style.display = "none";
+    const parts = ["今天 " + (v.today || 0) + " 次", ago(Date.now() - v.last.t), v.last.dev];
+    if (v.last.ip) {
+      parts.push(v.last.ip);
+    }
+    txt.textContent = parts.join(" · ");
   }
 
   function renderStatus(s) {
@@ -61,6 +140,7 @@
     $("wsUrlRow").style.display = state.running ? "" : "none";
     $("wsUrl").textContent = state.url;
     renderTunnel(s.tunnel);
+    renderVisits(s.visits);
     $("wsAutoState").textContent = state.autostart ? "已设置（登录时自动起）" : "未设置";
     $("wsAutoBtn").textContent = state.autostart ? "取消开机自启" : "设为开机自启";
     $("wsCfgPath").textContent = s.configPath ? "配置文件：" + s.configPath : "";
@@ -250,13 +330,30 @@
    *   退出编辑一律还原成 password + readonly。
    */
   var pwEditing = false;
+  /**
+   * 「眼睛」（2026-11-14 老板：「密码那边加个眼睛，要不然我不知道密码写了啥」）。
+   * 只读状态下临时把打码解开 —— 光靠"点修改才看得到"的话，看一眼就进了编辑态，
+   * 手一滑就把密码改了。这颗按钮**只切 type**，不碰内容和 readOnly。
+   */
+  var pwShow = false;
+  function setPwShow(on) {
+    const inp = $("ws_pw");
+    const eye = $("wsPwEye");
+    if (!inp || !eye) {return;}
+    pwShow = !!on;
+    inp.type = pwShow || pwEditing ? "text" : "password";
+    eye.textContent = pwShow ? "🙈" : "👁";
+    eye.title = pwShow ? "重新打码" : "看一眼现在的密码（只是看，改不了）";
+  }
+
   function setPwEditing(on) {
     const inp = $("ws_pw");
     const btn = $("wsPwEditBtn");
     if (!inp || !btn) {return;}
     pwEditing = !!on;
     inp.readOnly = !on;
-    inp.type = on ? "text" : "password";
+    // 编辑态一律明文；退出编辑回到「眼睛」上次的状态（开着就还开着）
+    inp.type = on || pwShow ? "text" : "password";
     btn.textContent = on ? "确定" : "修改";
     inp.classList.toggle("ws-pw-editing", on);
     if (on) {
@@ -294,6 +391,16 @@
       };
       $("wsTunnelUrl").onclick = function () {
         if (state.tunnelUrl) {post({ type: "openTunnel", value: state.tunnelUrl });}
+      };
+      // 客户目录链接（同一个域名 + /c）：客户点开只能看，改不了任何东西
+      $("wsCatalogCopyBtn").onclick = function () {
+        if (state.catalogUrl) {post({ type: "copyTunnel", value: state.catalogUrl });}
+      };
+      $("wsCatalogOpenBtn").onclick = function () {
+        if (state.catalogUrl) {post({ type: "openTunnel", value: state.catalogUrl });}
+      };
+      $("wsCatalogUrl").onclick = function () {
+        if (state.catalogUrl) {post({ type: "openTunnel", value: state.catalogUrl });}
       };
       $("wsStopCmdBtn").onclick = function () {
         post({ type: "stopCmd" });
@@ -334,6 +441,10 @@
         // 空值也照发：服务端会拒绝写空并说明原因（"密码不能为空"）。
         // 不在前端拦，是因为解释文案只有一处维护最不容易对不上。
         post({ type: "saveConfig", fields: { password: v } });
+      };
+      // 眼睛：只切「打码 / 明文」，不写盘、不进编辑态
+      $("wsPwEye").onclick = function () {
+        setPwShow(!pwShow);
       };
       // 编辑态按 Esc = 放弃（还原成刚才那个值，不写盘）
       $("ws_pw").addEventListener("keydown", function (e) {

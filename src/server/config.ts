@@ -29,6 +29,12 @@ export type ServerConfig = {
   /** 网页静态文件目录（默认 src/webview/mobile，与扩展读 fragment 同一套约定：运行时从 src 读） */
   publicDir: string;
   /**
+   * 客户目录（外部人员看的只读页，路径固定 `/c`）的静态文件目录。
+   * 单独一份、不塞进 publicDir：那一份是给员工干活的，客户那条路只许出现
+   * "编号 / 名称 / 封面"三样东西，混在一起早晚会被顺手带出去。
+   */
+  catalogDir: string;
+  /**
    * 外网访问的密码。**只拦从隧道进来的请求**，局域网与本机不受影响。
    * 空串 = 不设门禁（谁拿到链接谁能改库，只在完全信任的环境里这样用）。
    * 改了密码，所有人之前的 cookie 立刻失效（签名密钥是从密码派生的）。
@@ -151,6 +157,7 @@ export function loadConfig(argv: string[]): ServerConfig {
     tunnel: tunnelOn,
     httpsPort,
     publicDir: path.join(__dirname, "..", "..", "src", "webview", "mobile"),
+    catalogDir: path.join(__dirname, "..", "..", "src", "webview", "catalog"),
   };
 }
 

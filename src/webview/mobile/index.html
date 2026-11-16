@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="/purchase.css" />
     <!-- 直播排品的样式也单独一份（同理：这块功能是独立文件，摘掉就删这三行 + live.js + 那一屏 + 底部那一格） -->
     <link rel="stylesheet" href="/live.css" />
+    <!-- 点单排款的样式也单独一份（2026-11-16，挂在直播屏里的第二个视图；摘掉就删 liveorder.js/.css + 下面那块 + 末尾一行引入） -->
+    <link rel="stylesheet" href="/liveorder.css" />
     <!-- 补货跟踪（客户订单欠货）的样式也单独一份（同理：摘掉就删这三行 + restock.js + 那一屏 + 一个页签） -->
     <link rel="stylesheet" href="/restock.css" />
     <!-- 扫条码（2026-10-18 晚）：样式一份，摘掉就删这行 + scan.js + 末尾那两行 script，
@@ -221,12 +223,12 @@
                  改图片夹，一般不在详情页改号。**DOM 留着不删**——JS 的 DETAIL_FIELDS 和提交
                  逻辑还认 #fCode，删了会取到 null。名称因此独占整行（row-code）。 -->
             <div class="row2 row-code">
-              <label class="f-code">编号<input id="fCode" type="text" autocapitalize="characters" spellcheck="false" placeholder="如 A001 / L007" /></label>
-              <label>名称<input id="fName" type="text" /></label>
+              <label class="f-code"><span class="nk">编号</span><input id="fCode" type="text" autocapitalize="characters" spellcheck="false" placeholder="如 A001 / L007" /></label>
+              <label><span class="nk">名称</span><input id="fName" type="text" /></label>
             </div>
             <div class="row2">
-              <label>品类<input id="fCategory" type="text" list="catList" /></label>
-              <label>系列<input id="fSeries" type="text" /></label>
+              <label><span class="nk">品类</span><input id="fCategory" type="text" list="catList" /></label>
+              <label><span class="nk">系列</span><input id="fSeries" type="text" /></label>
             </div>
           </div>
           <!-- ===== 套装（可整体移除）=====
@@ -259,22 +261,31 @@
           </div>
         </div>
 
-        <!-- ② 价格库存：等级/状态在上，进价/售价/库存一行在下。
+        <!-- ② 价格库存：等级独占一行，进价/售价一行，库存 + 状态一行。
              等级放价格区：它决定售价怎么算（改完会按新规则重算售价）。
-             数字不再放大加粗（看着突兀），醒目靠 ¥ 前缀 + 等宽数字。 -->
+             数字不再放大加粗（看着突兀），醒目靠 ¥ 前缀 + 等宽数字。
+             ⚠️ 2026-11-14 状态从「等级」旁边挪到**库存右边**：等级下拉写的是
+                「一级（等级 1）：cost*1.5+p88」这种带公式的长串，跟开关并排只剩半行、
+                必然截断（老板原话"等级字比较长，感觉缩起来了"）；而库存见底/停卖本来
+                就是下架的理由，两个数挨着看更顺。页高也没变（原来那一行换成库存那行）。 -->
         <div id="dPanePrice" style="display: none">
           <div class="card">
+            <!-- ===== 套装（可整体移除）===== 「等级」这一格套装不要（售价手填，等级不参与算价） -->
             <div class="row2">
-              <!-- ===== 套装（可整体移除）===== 「等级」这一格套装不要（售价手填，等级不参与算价） -->
-              <label class="set-hide">等级<select id="fGrade"></select></label>
-              <label>状态<button id="fStatus" class="toggle" type="button">在售</button></label>
+              <label class="set-hide"><span class="nk">等级</span><select id="fGrade"></select></label>
             </div>
-            <div class="row3">
+            <div class="row3 drow-pair">
               <!-- ===== 套装（可整体移除）===== 套装的进价是**派生值**（子商品进价之和），
                    不落库；库存套装也不记。这两格对套装一律隐藏，合计值显示在下面的 #dSetSum 里。 -->
-              <label class="set-hide">进价<div class="money"><i>¥</i><input id="fCost" type="number" inputmode="decimal" step="0.01" /></div></label>
-              <label>售价<div class="money"><i>¥</i><input id="fSale" type="number" inputmode="decimal" step="0.01" /></div></label>
-              <label class="set-hide">库存<input id="fStock" type="number" inputmode="numeric" step="1" /></label>
+              <label class="set-hide"><span class="nk">进价</span><div class="money"><i>¥</i><input id="fCost" type="number" inputmode="decimal" step="0.01" /></div></label>
+              <label><span class="nk">售价</span><div class="money"><i>¥</i><input id="fSale" type="number" inputmode="decimal" step="0.01" /></div></label>
+            </div>
+            <div class="strow">
+              <!-- 库存：套装不记库存（进价是子商品之和），这一格套装收掉（见 .set-hide） -->
+              <label class="set-hide"><span class="nk">库存</span><input id="fStock" type="number" inputmode="numeric" step="1" /></label>
+              <!-- 状态不带文字标签：开关上就写着「在售 / 已下架」，再加一个「状态」是废话。
+                   套装只剩这一格 → style.css 里 .set 那几条把它和售价并排（售价左、状态右）。 -->
+              <label class="st-cell"><button id="fStatus" class="toggle" type="button">在售</button></label>
             </div>
             <!-- ===== 套装（可整体移除）=====
                  合计区就跟在**售价正下方** —— 「比合计 = 售价 − 合计售价」这两个数天生要并排看
@@ -292,7 +303,7 @@
              那段长说明收进折叠块，默认收起，不再占一大坨。 -->
         <div id="dPaneRemark" style="display: none">
           <div class="card">
-            <label>备注<textarea id="fRemark" rows="3" placeholder="随手记：客户要求 / 瑕疵 / 待办…"></textarea></label>
+            <label class="nrow-area"><span class="nk">备注</span><textarea id="fRemark" rows="3" placeholder="随手记：客户要求 / 瑕疵 / 待办…"></textarea></label>
             <details class="hint">
               <summary>ⓘ 使用说明（改完自动保存）</summary>
               <p>改完自动保存（离开这一格就存，不用点按钮）。上下架点一下立刻生效。库存这一格就是"实际清点数"，直接写进去（与电脑版双击库存列同一口径）。改等级会按新等级的规则重算售价。</p>
@@ -525,6 +536,12 @@
         <button id="liveCfgBtn" class="lv-icon" type="button" title="生成设置：编号怎么标" aria-label="生成设置">⚙</button>
       </header>
       <main class="content">
+        <!-- 直播屏内页签（2026-11-16）：排品表 / 点单排款 两格大胶囊。
+             liveorder.js 接线（live.js 不动）；点单视图数据跟 liveState 广播搭车。 -->
+        <div id="loSeg" class="lo-seg">
+          <button id="loSegPlan" class="on" type="button">排品表</button>
+          <button id="loSegOrder" type="button">点单排款</button>
+        </div>
         <!-- 顶上一行提示（生成中 / 生成好了 · 长按图能存进相册）。
              ⚠️ 2026-10-18 原来这行最右还有颗「已生成」入口，老板说不需要 → 撤了，提示占满整行。 -->
         <div class="lv-sub">
@@ -534,6 +551,19 @@
              老板说「手机浏览器那边 画册星标选品那个不需要显示」→ 整块撤了，连着 live.js 里的 fillNext()。
              手机屏就这么宽，排品时它只占掉一行；电脑端的 ⭐ 和星标总览出图都没动。 -->
         <div id="liveGroups" class="lv-groups"></div>
+        <!-- 点单排款视图（2026-11-16，默认收起）：直播下半段观众点单。
+             输编号 → 加入列表（**先填先排**）；重复 = 提示「已在点单里」不加入，
+             库里没有 = 提示不加入；**点卡片置灰**（讲完了），再点还原（可反悔）；
+             ✕ 移出；「清空点单」要点两次才真清。数据存库（live_order 表），全设备同步。 -->
+        <div id="loView" hidden>
+          <div class="lo-addbar">
+            <input id="loInput" type="text" placeholder="输编号，空格可连输：A351 A353" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" />
+            <button id="loAddBtn" class="primary" type="button">加入</button>
+          </div>
+          <p id="loMeta" class="muted small lo-meta"></p>
+          <div id="loList" class="lo-list"></div>
+          <button id="loClearBtn" class="lo-clear" type="button" hidden>清空点单</button>
+        </div>
       </main>
       <!-- 加组 / 生成长图：固定在底栏上方的一条（跟进货单「＋ 加一行」同一套路，
            挂在列表里面的话，排到第三组时它早被滚出去了）。
@@ -993,6 +1023,9 @@
     <!-- 直播排品：同样独立，同样必须排在 app.js 之后（接缝先建好）。
          注意：这里做的是**排品表本身**（3×3 填编号、能改能存），不是"生成好的成品图"。 -->
     <script src="/live.js"></script>
+    <!-- 点单排款（2026-11-16）：直播屏里的第二个视图，逻辑全在 liveorder.js（独立文件，跟 live.js 互不搭话，
+         只共享排品表的库表口径）。同样必须排在 app.js 之后（接缝先建好）。 -->
+    <script src="/liveorder.js"></script>
     <!-- 补货跟踪（客户订单欠货）：同样独立、同样必须排在 app.js 之后。
          它接的是「进货」屏里的第二个页签，进货单那边一行都不用改。 -->
     <script src="/restock.js"></script>

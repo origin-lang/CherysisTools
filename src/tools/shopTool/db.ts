@@ -101,6 +101,22 @@ export interface LivePlanRow {
   code: string;
 }
 
+// ===== 直播点单排款（2026-11-16）=====
+export interface LiveOrderRow {
+  code: string;
+  /** 先填先排：插入顺序号（后端 MAX(seq)+1）。界面就按它从小到大排 */
+  seq: number;
+  /** 点了几次（同一编号重复加入就 +1）。**不改 seq、不挪位置**，只累计这个数 */
+  qty: number;
+  /**
+   * 1 = 讲完置灰（手机上点一下置灰、再点还原，**可反悔**）；删除走 ✕。
+   * ⚠️ 2026-11-16 晚老板定：**置灰就把 qty 归零**（这一轮讲完了），再输入同一个编号
+   * = 激活他、qty 从 1 重新算。
+   */
+  done: 0 | 1;
+  created_at: string;
+}
+
 // ===== 进货单（补货单，2026-10-15）=====
 export interface PurchaseItemRow {
   sort: number;
@@ -220,6 +236,20 @@ export interface ShopDB {
   replaceLiveStars(codes: string[]): void;
   getLivePlan(): LivePlanRow[];
   replaceLivePlan(plan: LivePlanRow[]): void;
+  // ===== 直播点单排款（2026-11-16）=====
+  /** 点单列表（先填先排）。一晚的点单量级，很小，一次读全 */
+  listLiveOrders(): LiveOrderRow[];
+  /**
+   * 加一笔：
+   * · 新编号 → 插入（seq 递增），qty=1
+   * · **已置灰的编号 → 激活他**：取消置灰、qty 从 1 重新算（老板 2026-11-16 晚）
+   * · 还在排队的编号 → qty + 1（seq 一律不动，位置＝第一次点的位置）
+   */
+  addLiveOrder(code: string): { result: "added" | "bumped" | "reactivated"; qty: number };
+  /** 置灰/还原（**可反悔**的 toggle）。置灰时 qty 归零、还原时 qty 从 1 起。返回是否真的改到了 */
+  setLiveOrderDone(code: string, done: boolean): boolean;
+  delLiveOrder(code: string): void;
+  clearLiveOrders(): void;
   // ===== 进货单（补货单，2026-10-15）=====
   /** 全部进货单（新的在前，含行）。单量小，一次读全 */
   listPurchaseOrders(): PurchaseOrderRow[];
@@ -304,6 +334,7 @@ export const SNAP_TABLES: Array<{ key: string; table: string; cols: string[] }> 
   { key: "settings", table: "settings", cols: ["key", "value"] },
   { key: "liveStars", table: "live_star", cols: ["code", "created_at"] },
   { key: "livePlan", table: "live_plan", cols: ["group_no", "slot_no", "code"] },
+  { key: "liveOrders", table: "live_order", cols: ["code", "seq", "qty", "done", "created_at"] },
   // ===== 套装（可整体移除）=====
   { key: "setItems", table: "set_items", cols: ["set_code", "child_code", "sort"] },
 ];
@@ -511,6 +542,20 @@ export function initDB(storageDir: string): boolean {
       deleted     INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_restock_track_due ON restock_track(deleted, status, due);
+    -- ===== 直播点单排款（2026-11-16）=====
+    -- 直播下半段观众点单：老板输编号加进来，按**先填先排**展示（seq 递增）。
+    -- 存**编号**不存 products.id —— 跟 live_star/live_plan 同一套口径（编号是锚点，
+    -- 删商品时连带清行，挂在 deleteProduct 那条链上）。
+    -- code 主键天然防重复：点过了再加 = **qty + 1**（不插第二行、不挪位置，老板要看急迫性）
+    -- done = 讲完置灰，**可反悔**（再点一下还原）；删除要走卡片上的 ✕。
+    CREATE TABLE IF NOT EXISTS live_order (
+      code       TEXT PRIMARY KEY,
+      seq        INTEGER NOT NULL DEFAULT 0,
+      qty        INTEGER NOT NULL DEFAULT 1,
+      done       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_live_order_seq ON live_order(seq);
   `);
   const settleCols = (db.prepare("PRAGMA table_info(monthly_settle)").all() as any[]).map(
     (r) => r.name,
@@ -536,6 +581,15 @@ export function initDB(storageDir: string): boolean {
   }
   if (!purItemCols.includes("kind")) {
     db.exec("ALTER TABLE purchase_item ADD COLUMN kind INTEGER NOT NULL DEFAULT 0");
+  }
+  // 点单排款的「累计次数」（2026-11-16 下午老板要的：同一个编号再点一次就 +1）。
+  // 老库（上午那版表没有 qty）补列，老行一律补成 1 —— 跟"点过一次"的事实一致。
+  const liveOrderCols = (db.prepare("PRAGMA table_info(live_order)").all() as any[]).map(
+    (r) => r.name,
+  );
+  if (liveOrderCols.length && !liveOrderCols.includes("qty")) {
+    db.exec("ALTER TABLE live_order ADD COLUMN qty INTEGER NOT NULL DEFAULT 1");
+    db.exec("UPDATE live_order SET qty = 1 WHERE qty < 1");
   }
   const prodCols = (db.prepare("PRAGMA table_info(products)").all() as any[]).map(
     (r) => r.name,
@@ -770,6 +824,23 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
   const livePlanIns = c.prepare("INSERT OR REPLACE INTO live_plan (group_no, slot_no, code) VALUES (@group_no, @slot_no, @code)");
   const liveStarDelByCode = c.prepare("DELETE FROM live_star WHERE code = ?");
   const livePlanDelByCode = c.prepare("DELETE FROM live_plan WHERE code = ?");
+  // ===== 直播点单排款（2026-11-16）=====
+  const liveOrderList = c.prepare(
+    "SELECT code, seq, qty, done, created_at FROM live_order ORDER BY seq, created_at, code",
+  );
+  const liveOrderMaxSeq = c.prepare("SELECT IFNULL(MAX(seq), 0) AS m FROM live_order");
+  const liveOrderIns = c.prepare(
+    "INSERT OR IGNORE INTO live_order (code, seq, qty, done, created_at) VALUES (@code, @seq, 1, 0, @created_at)",
+  );
+  // 重复加入：**只 +1，不动 seq**（先填先排的顺序是首次加入的位置）
+  const liveOrderBump = c.prepare("UPDATE live_order SET qty = qty + 1 WHERE code = @code");
+  // 重新输入一个**已置灰**的品 = 激活他：取消置灰、计数从 1 重新算（seq 同样不动）
+  const liveOrderReactivate = c.prepare("UPDATE live_order SET done = 0, qty = 1 WHERE code = @code");
+  const liveOrderGet = c.prepare("SELECT done, qty FROM live_order WHERE code = ?");
+  // 置灰就把计数归零（老板 2026-11-16 晚）；点回来还原 = 重新从 1 算
+  const liveOrderSetDone = c.prepare("UPDATE live_order SET done = @done, qty = @qty WHERE code = @code");
+  const liveOrderDelByCode = c.prepare("DELETE FROM live_order WHERE code = ?");
+  const liveOrderClear = c.prepare("DELETE FROM live_order");
   // ===== 进货单（补货单，2026-10-15）=====
   const purchaseOrderList = c.prepare(
     "SELECT id, date, note, created_at, updated_at FROM purchase_order ORDER BY date DESC, id DESC",
@@ -930,6 +1001,8 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
           if (code) {
             liveStarDelByCode.run(code);
             livePlanDelByCode.run(code);
+            // 点单里的行也跟着清（跟 live_plan 一个口径：编号没了，挂着它的行不再有意义）
+            liveOrderDelByCode.run(code);
             // ===== 套装（可整体移除）=====
             // 两种情况都要清：它自己作为**套装**被删（整个清单没了）、
             // 或它作为**子商品**被删（从所有套装里摘掉）。
@@ -1222,6 +1295,63 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
         });
         tx();
       });
+    },
+    // ===== 直播点单排款（2026-11-16）=====
+    listLiveOrders(): LiveOrderRow[] {
+      return (liveOrderList.all() as any[]).map((r) => ({
+        code: String(r.code),
+        seq: Number(r.seq ?? 0),
+        // ⚠️ 别写 `Number(r.qty) || 1`：qty=0（置灰归零）是**假值**，会被顶成 1 —— 栽过
+        qty: r.qty === null || r.qty === undefined ? 1 : Number(r.qty),
+        done: Number(r.done ?? 0) ? 1 : 0,
+        created_at: String(r.created_at ?? ""),
+      }));
+    },
+    addLiveOrder(code) {
+      if (!code) {
+        return { result: "bumped" as const, qty: 0 };
+      }
+      return withRetry(() => {
+        let out: { result: "added" | "bumped" | "reactivated"; qty: number } = {
+          result: "added",
+          qty: 1,
+        };
+        const tx = c.transaction(() => {
+          const m = liveOrderMaxSeq.get() as any;
+          const info = liveOrderIns.run({
+            code,
+            seq: Number(m?.m ?? 0) + 1,
+            created_at: nowStr(),
+          });
+          if (Number(info.changes) === 0) {
+            const cur = liveOrderGet.get(code) as any;
+            if (cur && Number(cur.done)) {
+              // 已置灰（讲完了）又被点 → 激活他，计数从 1 重新算
+              liveOrderReactivate.run({ code });
+              out = { result: "reactivated", qty: 1 };
+            } else {
+              // 还在排队 → 只累计次数（**不碰 seq**：位置仍是第一次点的位置）
+              liveOrderBump.run({ code });
+              out = { result: "bumped", qty: Number(cur?.qty ?? 0) + 1 };
+            }
+          }
+        });
+        tx();
+        return out;
+      });
+    },
+    setLiveOrderDone(code, done) {
+      // 置灰 = 这一轮讲完 → 计数归零；还原 = 重新排队 → 从 1 起（老板 2026-11-16 晚）
+      const info = withRetry(() =>
+        liveOrderSetDone.run({ code, done: done ? 1 : 0, qty: done ? 0 : 1 }),
+      );
+      return Number(info.changes) > 0;
+    },
+    delLiveOrder(code) {
+      withRetry(() => liveOrderDelByCode.run(code));
+    },
+    clearLiveOrders() {
+      withRetry(() => liveOrderClear.run());
     },
     // ===== 进货单（补货单，2026-10-15）=====
     listPurchaseOrders(): PurchaseOrderRow[] {

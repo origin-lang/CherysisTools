@@ -665,20 +665,24 @@ let wiringCases = 0;
   );
   wiringCases++;
   ok(
-    /🔒 密码：\$\{cfg\.password\}/.test(serverIndexSrc),
+    // 2026-11-14：启动横幅重排成「路径 / 内网 / 外网」三块，密码那行去掉了 🔒 前缀
+    // （块内统一成"标签 + 空格对齐"）。断言只认"密码后面直接跟值"这一条，不锁排版。
+    /密码\s+\$\{cfg\.password\}/.test(serverIndexSrc),
     "启动横幅要把密码直接打出来（窗口是本机的，他自己人要能一眼看到；藏起来只会让他回头翻配置文件）",
   );
   // 2026-10-18：老板把服务交给别人用，发现「别人那边没有密码」——那台机器上配置是自动生成的，
   // 只有 storageDir/imageDir/port 三项，压根看不见还有 password 这回事，于是隧道开着、门禁空着。
-  // 所以自动生成的配置里**必须显式写出 password**（哪怕是空串），让人知道有这么个开关。
+  // 所以自动生成的配置里**必须显式写出 password**，让人知道有这么个开关。
+  // 2026-11-14：老板又要求默认给个初始密码（1997），"否则怕他们忘记改了" ——
+  // 空串等于装好就没门禁，给个固定值至少从第一天就成立。断言跟着改成要求这个真值。
   wiringCases++;
   const webSvcSrc = fs.readFileSync(
     path.join(root, "src", "tools", "webServerTool", "service.ts"),
     "utf8",
   );
   ok(
-    /password:\s*""/.test(webSvcSrc),
-    "自动生成的配置里必须带 password 字段（哪怕是空串）：少了它，别人的机器上根本不知道还有密码这回事，" +
+    /password:\s*"1997"/.test(webSvcSrc),
+    "自动生成的配置里必须带 password 字段且给初始密码 1997：少了它，别人的机器上根本不知道还有密码这回事，" +
       "开着外网隧道也以为有密码，实际谁拿到链接谁能改库",
   );
   wiringCases++;
@@ -699,6 +703,14 @@ let wiringCases = 0;
   ok(
     /tunnel: tunnel \? tunnel\.status\(\) : null/.test(serverIndexSrc),
     "/api/ping 必须带 tunnel 状态：面板和手机都靠它拿地址",
+  );
+  wiringCases++;
+  // 2026-11-14：「一键同步」光写盘不够，运行中的服务还拿着启动时那份 cfg，
+  // 网页版设置页一直显示旧路径，非要重启才变（老板专门提的）。
+  ok(
+    /p === "\/api\/reload-paths"/.test(serverIndexSrc) &&
+      /reloadPaths\(st\.port, st\.cfg\?\.token \|\| ""\)/.test(wsIndexSrc),
+    "「一键同步」之后必须让正在跑的服务重读配置（只写盘的话网页版那边还是旧路径，非要重启才变）",
   );
   wiringCases++;
   // 手机设置页那两行地址（2026-10-17）。外网地址必须现取，绝不能写死 —— 隧道重起就换了。
@@ -734,8 +746,17 @@ let wiringCases = 0;
   wiringCases++;
   ok(
     /tunnel: s\.tunnel \|\| null/.test(wsIndexSrc) &&
-      /s\.tunnel = s\.running \? await pingTunnel\(s\.port/.test(wsServiceSrc),
+      // 2026-11-14：serverStatusAsync 从三元改成 if/else + Promise.all
+      // （同一个 /api/ping 既问隧道也问客户访问，串着问最坏要等 3 秒）。
+      // 语义没变：**服务真在跑**才去问。这里用这两条钉住它。
+      /if \(s\.running\) \{/.test(wsServiceSrc) &&
+      /pingTunnel\(s\.port/.test(wsServiceSrc),
     "面板的 wsStatus 必须把 tunnel 带上，否则面板永远显示不出外网地址",
+  );
+  wiringCases++;
+  ok(
+    /visits: s\.visits \|\| null/.test(wsIndexSrc),
+    "面板要把客户页访问记录带上（不带的话「客户访问」那行永远是空的）",
   );
   wiringCases++;
   ok(
@@ -747,7 +768,9 @@ let wiringCases = 0;
   wiringCases++;
   ok(
     /renderTunnel\(s\.tunnel\)/.test(wsClientSrc) &&
-      /t\.state === "up" && t\.url/.test(wsClientSrc) &&
+      // 2026-11-14：改成 `var up = t.state === "up" && !!t.url;` 之后，原断言（`&& t.url`）不再命中。
+      // 语义没变：还是"服务说 online 且给了地址"才显示那两行。
+      /t\.state === "up" && !!t\.url/.test(wsClientSrc) &&
       !/tunnelUrl\s*=\s*localStorage/.test(wsClientSrc),
     "面板只显示服务刚给的地址，不许缓存到本地（缓存的那个下次一定是死的）",
   );
@@ -1079,9 +1102,41 @@ let gateCases = 0;
   const gateNoC = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   gateCases++;
   ok(
-    /if \(cfg\.password && isFromTunnel\(req\)\)/.test(gateIndexSrc),
-    "门禁必须只在「配了密码 + 来自隧道」时生效（两条件缺一都会出事）",
+    // 2026-11-14：多了第三个条件 `!isCatalogPath(p)` —— 客户页要免掉整站密码。
+    // 这一条正是"多开一个口子"的地方，所以断言跟着写成**全等**：条件少一个、多一个都会红。
+    /if \(cfg\.password && isFromTunnel\(req\) && !isCatalogPath\(p\)\)/.test(gateIndexSrc),
+    "门禁必须只在「配了密码 + 来自隧道 + 不是客户页」时生效（前两个缺一都会出事；" +
+      "客户页白名单是唯一例外，它是'客户没有后台密码'的唯一解法，也不许再多放一条路进来）",
   );
+  gateCases++;
+  {
+    // 反过来钉：白名单里必须**同时**有「只读接口」和「随机挂载点」。
+    // ⚠️ 限定在 isCatalogPath 函数体内找（整份文件里搜 "/api/catalog" 会命中注释 → 永远绿）。
+    const fn = /function isCatalogPath\(p: string\): boolean \{([\s\S]*?)\r?\n\}/.exec(gateIndexSrc);
+    ok(
+      !!fn &&
+        fn[1].includes('"/api/catalog"') &&
+        fn[1].includes('"/api/catalog/img"') &&
+        fn[1].includes('"/api/liveplan"') &&
+        fn[1].includes("catalogMount"),
+      "客户页白名单必须同时放行目录/排品/图片三个只读接口 + 随机挂载点（少一个：客户打开是登录页，或者脚本直接 404）",
+    );
+  }
+  gateCases++;
+  {
+    // 排品接口（2026-11-16）：只读、与目录同一套口径（在售 + 库里存在的编号才出现）。
+    // ⚠️ 「整张拼图下载」2026-11-16 做了又撤（老板拍板：能存单张就不需要整张）——
+    //    别因为"代码写过"就加回来，要加先问他。
+    const route = gateIndexSrc.indexOf('if (p === "/api/liveplan")');
+    const routeBody = route >= 0 ? gateIndexSrc.slice(route, route + 2200) : "";
+    ok(
+      route >= 0 &&
+        routeBody.includes("getLivePlan()") &&
+        routeBody.includes("onSale") &&
+        routeBody.includes("size=full&dl=1"),
+      "客户排品接口必须存在：读 live_plan、只给在售款、每格带原图下载链接（丢了 = 排品页白屏或下载 404）",
+    );
+  }
   gateCases++;
   ok(
     /p === "\/login"/.test(gateIndexSrc) && /p === "\/api\/login"/.test(gateIndexSrc),
@@ -1282,14 +1337,19 @@ let gateCases = 0;
     ck(/Content-Security-Policy/.test(noC) && /img-src data:/.test(noC), "内联预览 HTML 要带 CSP 按住脚本");
     // ⚠️ 光查字符串存在不够：`if (dl) {` 改成 `if (false) {` 时字符串还在，断言照样绿（漏网过一次）。
     //    所以钉结构：Content-Disposition 必须挂在 `if (dl) {` 分支开头那一段里。
-    const dlAt = noC.indexOf("if (dl) {");
-    const cdAt = noC.indexOf("Content-Disposition");
+    //    ⚠️ 限定在 /api/live/file 那条路由里找 —— 2026-11-16 sendImage 也加了 dl=1
+    //       （客户排品页的「下载原图」），整份文件里找第一处会错位到 sendImage 那边。
+    const fileAt = noC.indexOf('if (p === "/api/live/file")');
+    const delAt = noC.indexOf('if (p === "/api/live/delete")');
+    const fileSeg = fileAt >= 0 && delAt > fileAt ? noC.slice(fileAt, delAt) : "";
+    const dlAt = fileSeg.indexOf("if (dl) {");
+    const cdAt = fileSeg.indexOf("Content-Disposition");
     ck(
-      /url\.searchParams\.get\("dl"\) === "1"/.test(noC) &&
+      fileSeg.includes('url.searchParams.get("dl") === "1"') &&
         dlAt > 0 &&
         cdAt > dlAt &&
         cdAt - dlAt < 200 &&
-        /"attachment; filename\*=UTF-8''"/.test(noC),
+        /"attachment; filename\*=UTF-8''"/.test(fileSeg),
       "?dl=1 要走附件下载（中文名必须 filename*=UTF-8''，否则存下来是乱码）",
     );
     ck(
@@ -1331,6 +1391,78 @@ let gateCases = 0;
     ck(
       /saveLivePlan\(msg\)\s*\{[\s\S]{0,400}?db\.replaceLivePlan\(/.test(strip(liveSrc2)),
       "saveLivePlan 要走 replaceLivePlan（整表一次事务），别逐行插",
+    );
+
+    // ---- 直播点单排款（2026-11-16）----
+    // 老板原话：「添加的功能 比如编号 A351…先填的先在前面，相同的则不再加入但可以给个提示。
+    //            没有编号的已提示。过完一个可以点击后就置灰。」（置灰可反悔 = 他选的档）
+    const dbSrc2 = fs.readFileSync(path.join(root, "src", "tools", "shopTool", "db.ts"), "utf8");
+    ck(
+      /CREATE TABLE IF NOT EXISTS live_order \([\s\S]{0,400}?seq\s+INTEGER[\s\S]{0,200}?done\s+INTEGER/.test(
+        dbSrc2,
+      ),
+      "db.ts 里要有 live_order 表（code 主键 + seq 先填先排 + done 置灰）",
+    );
+    ck(
+      /INSERT OR IGNORE INTO live_order/.test(dbSrc2),
+      "加单要用 INSERT OR IGNORE：重复点同一款不该插出第二行",
+    );
+    // ⭐ 2026-11-16 下午老板：「连续输入同一个编号就 +1，累积显示在边上，这样我可以知道急迫性」
+    ck(
+      /qty\s+INTEGER NOT NULL DEFAULT 1/.test(dbSrc2),
+      "live_order 要有 qty 累计列（同一编号重复点 → +1）与老库补列迁移",
+    );
+    ck(
+      /UPDATE live_order SET qty = qty \+ 1 WHERE code = @code/.test(dbSrc2),
+      "重复加入必须 qty+1（不是插第二行）。**别顺手改 seq**：先填先排的顺序是首次点的位置",
+    );
+    // ⭐ 2026-11-16 晚老板：「重新输入已经被我置灰的品，你需要激活他。置灰就计数变为0，激活就重新1」
+    ck(
+      /UPDATE live_order SET done = 0, qty = 1 WHERE code = @code/.test(dbSrc2),
+      "重新输入已置灰的品要激活他（done=0、qty=1），不是当普通重复去 +1",
+    );
+    ck(
+      /qty:\s*done\s*\?\s*0\s*:\s*1/.test(dbSrc2),
+      "置灰要把计数归零、还原要从 1 起（setLiveOrderDone 同时写 done 和 qty）",
+    );
+    // ⚠️ 坑：qty=0 是**假值**，读回来写 `Number(r.qty) || 1` 会把归零顶成 1（这轮栽过）
+    // ⚠️ 要在**剥掉注释**的源码上判 —— db.ts 的注释里就写着这个坑的原文，按原文查永远红
+    ck(
+      !/Number\(r\.qty\)\s*\|\|\s*1/.test(strip(dbSrc2)),
+      "listLiveOrders 里别写 `Number(r.qty) || 1`：qty=0（置灰归零）会被顶成 1，界面上看不出已清零",
+    );
+    ck(
+      /activated/.test(strip(liveSrc2)),
+      "批量回执要单独带 activated（已置灰的品被重新点到）：手机上要说「重新开始」",
+    );
+    ck(
+      /liveOrderDelByCode\.run\(code\)/.test(dbSrc2),
+      "deleteProduct 要连带清 live_order（编号都没了，点单里挂着的那行不再有意义）",
+    );
+    ck(
+      /addLiveOrder\(msg\)\s*\{[\s\S]{0,900}?db\.getProductByCode\(code\)/.test(strip(liveSrc2)),
+      "addLiveOrder 要先查商品：库里没有的编号要**提示不加入**（老板明确要求）",
+    );
+    ck(
+      /type: "liveOrderResult"/.test(strip(liveSrc2)),
+      "加单结果要单独回 liveOrderResult（toRequester）：广播里只有新单子，没有「为什么没加上」",
+    );
+    for (const w of ["addLiveOrder", "addLiveOrders", "setLiveOrderDone", "delLiveOrder", "clearLiveOrders"]) {
+      ck(new RegExp('"' + w + '"').test(wl), w + " 必须在 WRITE_ACTIONS 里（写库 → 要排队、只读模式下要拦）");
+    }
+    // 空格连输多个编号（2026-11-16 下午）：「351 353  354」→ 一批一次事务、一次广播
+    ck(
+      /addLiveOrders\(msg\)\s*\{[\s\S]{0,1600}?canonicalCode\(txt\)/.test(strip(liveSrc2)),
+      "addLiveOrders 要逐条归一 + 逐条查商品（空格连输多个编号）",
+    );
+    ck(
+      /type: "liveOrderBulkResult"/.test(strip(liveSrc2)),
+      "批量加单要回一条 liveOrderBulkResult 汇总（别一个个弹，也别让手机猜结果）",
+    );
+    ck(!/"getLiveOrders"/.test(wl), "getLiveOrders 是读，不该进 WRITE_ACTIONS（进了就会被只读模式挡掉）");
+    ck(
+      /orders:\s*state\.current\.listLiveOrders\(\)/.test(shopIdx),
+      "postLiveState 要把 orders 搭车广播（手机端点单靠它全设备同步）",
     );
 
     // ---- 手机端出图：没有对话框通道，必须能跳过「确认输出目录」（2026-10-17 晚）----

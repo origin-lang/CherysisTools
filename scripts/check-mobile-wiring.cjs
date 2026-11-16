@@ -83,8 +83,9 @@ const DYNAMIC_IDS = new Set([
 /**
  * 服务端能发的事件名（唯一出处：events.ts 的 HubEvent 注释 + index.ts 的 publish 调用 +
  * httpHost.ts 的 sinkPost/sinkLog）。逐个都要能在 src/server 里找到，防止这里凭记忆写。
+ * `config` = 配置热重载生效（2026-11-14 加：/api/reload-paths 改完当场 publish，手机设置页据此重画）
  */
-const SERVER_EVENTS = ["post", "log", "changed", "reset", "queue"];
+const SERVER_EVENTS = ["post", "log", "changed", "reset", "queue", "config"];
 
 /** EventSource 自带的事件（浏览器发的，不是服务端发的）：别当成"拼错了" */
 const BROWSER_EVENTS = new Set(["open", "error", "message"]);
@@ -1316,6 +1317,112 @@ const liveFn = (name) => {
       fails.push(
         `app.js 里出现了直播排品的 id（${lLeak.join(" / ")}）：它是**独立功能文件**，逻辑该待在 live.js 里`,
       );
+    }
+  }
+
+  // ---------- ⑥b 点单排款（liveorder.js / liveorder.css，2026-11-16）----------
+  // 直播屏里的第二个视图：输编号加单（先填先排）；重复/库里没有都提示、不加入；
+  // 点卡片置灰（**可反悔**）；✕ 移出；清空要点两次。
+  {
+    const loPath = path.join(mobileDir, "liveorder.js");
+    const locssPath = path.join(mobileDir, "liveorder.css");
+    const lo = fs.existsSync(loPath) ? fs.readFileSync(loPath, "utf8") : "";
+    const locss = fs.existsSync(locssPath) ? fs.readFileSync(locssPath, "utf8") : "";
+    if (!lo) {
+      fails.push("找不到 liveorder.js：点单排款的逻辑文件不在（改名/挪走了？这条闸门就失效了，请同步更新本脚本）");
+    }
+    if (!html.includes('href="/liveorder.css"') || !html.includes('src="/liveorder.js"')) {
+      fails.push("index.html 没引入 liveorder.css / liveorder.js：点单排款整块不会跑，而页面看上去完全正常");
+    }
+    for (const id of [
+      "loSeg",
+      "loSegPlan",
+      "loSegOrder",
+      "loView",
+      "loInput",
+      "loAddBtn",
+      "loMeta",
+      "loList",
+      "loClearBtn",
+    ]) {
+      if (!new RegExp('id="' + id + '"').test(html)) {
+        fails.push(`点单排款的骨架缺 #${id}：那一块点了没反应`);
+      }
+    }
+    if (lo) {
+      // 编号归一必须有（口径同 pricing.ts；前端先拦一道，后端还会再拦）
+      if (!/function canonicalCode\(/.test(lo)) {
+        fails.push("liveorder.js 没有 canonicalCode()：输 351 不会变成 A351，加进去的是个无效编号");
+      }
+      if (!/padStart\(3, "0"\)/.test(lo)) {
+        fails.push("liveorder.js 的 canonicalCode() 丢了补零：输 58 会变 A58 而不是 A058");
+      }
+      // 四条写消息一个都不能少（少一条就有一个动作点了没反应）
+      // ⚠️ 加单现在走**批量**那条（空格连输多个编号），addLiveOrder 单条只剩旧页面兜底
+      for (const m of ["addLiveOrders", "setLiveOrderDone", "delLiveOrder", "clearLiveOrders"]) {
+        if (!new RegExp('"' + m + '"').test(lo)) {
+          fails.push("liveorder.js 没发 " + m + "：对应那颗按钮/那一下点击没反应");
+        }
+      }
+      // 空格连输（2026-11-16 下午老板：「以空格为标记，如 351 353  354 允许多个空格」）
+      // ⚠️ 必须按空白拆（\s 含全角空格/Tab），只按半角空格拆的话手机输入法吐的全角空格就白拆了
+      if (!/split\(\/\\s\+\//.test(lo)) {
+        fails.push("输入框没按空白拆分：连输「351 353  354」会被当成一个编号");
+      }
+      if (!/API\.on\("liveOrderBulkResult"/.test(lo)) {
+        fails.push("没订阅 liveOrderBulkResult：连输多个编号时加没加上、哪个失败了全都不知道");
+      }
+      // 置灰的品又被点 → 后端回 activated，手机要说「重新开始」（别只说"已加"）
+      if (!/m\.activated/.test(lo)) {
+        fails.push("批量回执里的 activated 没处理：重新点已置灰的品，手机上不会说「重新开始」");
+      }
+      // ⚠️⚠️ 2026-11-16 第一版把这一行写反了：`orderView.hidden = !plan`（跟着上面三行抄齐了）。
+      //    表现极隐蔽 —— 点页签会变绿、但输入框永远 display:none，老板当场报
+      //    「有点单排款，但是没输入点单的键入」。排品那边三个是 !plan，点单这个是 plan（反的）。
+      if (!/orderView\.hidden\s*=\s*plan\b/.test(lo)) {
+        fails.push(
+          "setView 里点单视图的显隐写反了：orderView.hidden 必须是 = plan（排品时才藏）；" +
+            "写成 !plan 页签会变绿但输入框永远不出现",
+        );
+      }
+      // 结果回包必须接（重复/库里没有的提示全靠它）
+      if (!/API\.on\("liveOrderResult"/.test(lo)) {
+        fails.push("没订阅 liveOrderResult：重复/库里没有的提示全没了（加了没加上也不知道）");
+      }
+      // 新单子搭 liveState 广播（全设备同步）
+      if (!/API\.on\("liveState"/.test(lo)) {
+        fails.push("没订阅 liveState：另一台设备加的单子这边看不到（点单是存库同步的）");
+      }
+      // ⚠️ 红线：卡片列表**不许整块 innerHTML 重画**（所有封面重新请求 = 整列闪，直播屏栽过）
+      if (/list\.innerHTML\s*=|innerHTML\s*=\s*""\s*;[\s\S]{0,80}?cardHtml/.test(lo)) {
+        fails.push("liveorder.js 在整块重画卡片列表：所有封面会重新请求、整列闪（要 reconcile 式更新）");
+      }
+    }
+    if (locss) {
+      // 切页签时藏不住的三处：都自己写了 display，[hidden] 必须显式补（.grid/.pager 栽过两回）
+      if (!/\.lv-groups\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
+        fails.push("liveorder.css 缺 .lv-groups[hidden]{display:none}：切到点单时排品组还糊在下面");
+      }
+      if (!/\.lv-addbar\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
+        fails.push("liveorder.css 缺 .lv-addbar[hidden]{display:none}：切到点单时「加一组/生成长图」底栏还浮着");
+      }
+      if (!/\.lo-clear\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
+        fails.push("liveorder.css 缺 .lo-clear[hidden]{display:none}：没单子时「清空点单」也一直露着");
+      }
+      if (!/\.lo-addbar input\s*\{[\s\S]{0,200}?font-size:\s*16px/.test(locss)) {
+        fails.push(".lo-addbar input 字号不是 16px：iOS 上聚焦输入框会**整页放大**");
+      }
+      // ⚠️ 2026-11-16 下午老板：「不能随着我列表越来越长就顶到上面去了」
+      //    输入行必须**固定**（跟排品 .lv-addbar 同一位置），挂进列表就是会被越挤越远。
+      if (!/\.lo-addbar\s*\{[\s\S]{0,300}?position:\s*fixed/.test(locss)) {
+        fails.push(".lo-addbar 没固定在底部：点单加到十几条时输入框会被顶出屏幕（老板 11-16 明确抱怨过）");
+      }
+      if (!/\.lo-qty\s*\{/.test(locss)) {
+        fails.push("缺 .lo-qty 样式：累计次数（×N）没法显示在卡片边上");
+      }
+      if (!/function qtyHtml\(/.test(lo)) {
+        fails.push("liveorder.js 没有 qtyHtml()：同一编号点第二次的 ×N 不显示，看不出急迫性");
+      }
     }
   }
   if (!lcss) {

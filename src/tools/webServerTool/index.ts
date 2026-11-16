@@ -23,6 +23,7 @@ import {
   portInUse,
   portOf,
   readServerConfig,
+  reloadPaths,
   runAutostart,
   serverConfigPath,
   serverStatusAsync,
@@ -232,7 +233,7 @@ export function syncPathsFromVscode(
 
 /** 面板要的那一屏状态；overrideFields 用来覆盖某个字段（比如刚选完目录还没落盘） */
 /**
- * 外网地址只放行 Cloudflare 快速隧道那一种形状。
+ * 外网地址只放行 Cloudflare 快速隧道那一种形状（根路径＝内部人员，`/c`＝客户目录）。
  *
  * 「复制/打开外网地址」这两条消息是从 webview 发上来的，谁都能发；
  * 不在后端校验就等于让页面决定"要打开哪个网址"。顺带把尾斜杠统一掉，
@@ -240,8 +241,11 @@ export function syncPathsFromVscode(
  */
 export function tunnelUrlOf(v: unknown): string {
   const s = String(v ?? "").trim();
-  const m = /^https:\/\/([a-z0-9-]+)\.trycloudflare\.com\/?$/.exec(s);
-  return m ? `https://${m[1]}.trycloudflare.com` : "";
+  // 域名必须是这条隧道自己的；路径只允许**一段**安全字符（客户页是随机后缀 `/p-3f9a2c71`，
+  // 2026-11-14 之前写死成 `/c`）。放宽路径是为了让「在浏览器打开」能打开客户页，
+  // 但依然死死卡住域名 —— 这个函数的意义就是"不许 webview 让面板打开任意网址"。
+  const m = /^https:\/\/([a-z0-9-]+)\.trycloudflare\.com(\/[A-Za-z0-9._~-]{1,40})?\/?$/.exec(s);
+  return m ? `https://${m[1]}.trycloudflare.com${m[2] || ""}` : "";
 }
 
 async function pushStatus(
@@ -275,6 +279,8 @@ async function pushStatus(
     // 外网地址：由服务进程从 cloudflared 的输出里抓，面板只管显示（地址每次重启都变，
     // 所以不能由面板自己拼、也不能缓存到文件里给下次用）
     tunnel: s.tunnel || null,
+    // 客户页来过几个人（2026-11-14）：服务没跑 / 外网请求时是 null，面板那行就不显示
+    visits: s.visits || null,
   });
 }
 
@@ -437,6 +443,19 @@ export const webServerTool: ToolDefinition = {
           // 表单是"只填一次"的（见 client.js 的 fillForm），不主动刷的话输入框还显示旧值，
           // 让人以为没写进去。这几个字段的当前值在下面 wsSync 里，那里会跟着变。
           ctx.postToWebview({ type: "wsResync" });
+          // 2026-11-14：光写盘不够 —— 运行中的服务拿着启动时那份 cfg，网页版设置页
+          // 还显示旧路径，非要重启才变（老板专门提的）。让它当场重读一遍。
+          const st = await serverStatusAsync(extDirOf(ctx));
+          if (st.running) {
+            const done = await reloadPaths(st.port, st.cfg?.token || "");
+            if (done === null) {
+              ctx.log("⚠️ 服务没回应重读请求（多半是旧版本的服务进程），这两项要重启服务才生效");
+            } else if (done.length) {
+              ctx.log(`✅ 已在运行中的服务上生效：${done.join("、")}（不用重启）`);
+            } else {
+              ctx.log("ℹ️ 线上配置本来就是新的，没东西要改");
+            }
+          }
         }
         await pushStatus(ctx);
         break;

@@ -369,6 +369,13 @@ const WRITE_ACTIONS = new Set([
   "clearLiveStars",
   "saveLivePlan",
   "clearLivePlan",
+  // 直播点单排款（live_order 落库，2026-11-16）
+  "addLiveOrder",
+  // 批量加单（空格连着输多个编号）：走的是同一张表，同样算写
+  "addLiveOrders",
+  "setLiveOrderDone",
+  "delLiveOrder",
+  "clearLiveOrders",
   // 撤销 / 重做（整库回退）
   "undoRequest",
   "redoRequest",
@@ -750,6 +757,9 @@ export const shopTool: ToolDefinition = {
         type: "liveState",
         stars: state.current.getLiveStars(),
         plan: state.current.getLivePlan(),
+        // 点单排款（2026-11-16）搭在 liveState 里一起广播：点单表很小（一晚的量级），
+        // 不值得单开一条消息类型；手机端 liveorder.js 也监听 liveState。
+        orders: state.current.listLiveOrders(),
         outDir: getSetting("live_out_dir"),
       });
     };

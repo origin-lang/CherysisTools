@@ -72,6 +72,29 @@
         cursor: pointer;
         text-decoration: underline dotted;
       }
+      /* 隧道状态点：绿=在线、黄=重连中、红=没开起来/已关。
+         老板 2026-11-14："客户可能不知道状态" —— 其实是**他自己**看不出来隧道死没死，
+         而地址一旦换了，客户手里的旧链接就废了，所以这盏灯要显眼。 */
+      .ws-dot {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--vscode-descriptionForeground);
+      }
+      .ws-dot.up {
+        background: #2ea043;
+      }
+      .ws-dot.warn {
+        background: #d29922;
+      }
+      .ws-dot.off {
+        background: #cf222e;
+      }
+      .ws-state {
+        font-size: 12px;
+        opacity: 0.9;
+      }
       .ws-mini {
         padding: 2px 9px;
         font-size: 12px;
@@ -108,6 +131,25 @@
         border-color: var(--vscode-focusBorder);
         outline: 1px solid var(--vscode-focusBorder);
         opacity: 1;
+      }
+      /* 密码那一行：输入框撑满，眼睛和「修改」按内容宽，不换行 */
+      .ws-pwline {
+        grid-column: 2 / -1;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        min-width: 0;
+      }
+      .ws-pwline input {
+        flex: 1;
+        min-width: 0;
+      }
+      /* 眼睛：窄一点。只是切明文/打码，和「修改」摆一起要能一眼分开 */
+      .ws-eye {
+        flex: none;
+        padding: 2px 7px;
+        min-width: 28px;
+        line-height: 1.35;
       }
       .ws-sect {
         margin-top: 18px;
@@ -211,11 +253,37 @@
         <button class="ws-mini" id="wsCopyBtn">复制</button>
         <button class="ws-mini" id="wsOpenBtn">在浏览器打开</button>
       </div>
+      <!-- 隧道状态 + 两条链接（2026-11-14）：
+           原来是孤零零一行「外网访问」，看不出隧道是活着还是在重连，也分不清该把哪条发人。
+           现在：① 一盏灯 + 一句人话（在线多久 / 断开重连第几次 / 配置里关掉了）；
+                 ② 内部人员用后台（要密码）；③ 外部客户用只读页（随机路径，不要密码）。
+           ⚠️ 客户那条地址**由服务端拼**（ping 的 catalogPath）：路径是随机的，
+              写死成 /c 的话，服务端一换挂载点这里就是一条 404。 -->
+      <div class="ws-row" id="wsTunRow" style="display: none">
+        <span class="ws-label">外网隧道</span>
+        <span class="ws-dot" id="wsTunDot"></span>
+        <span class="ws-state" id="wsTunText">未开启</span>
+      </div>
       <div class="ws-row" id="wsTunnelRow" style="display: none">
-        <span class="ws-label">外网访问</span>
+        <span class="ws-label">内部人员</span>
         <span class="ws-url" id="wsTunnelUrl" title="点一下用浏览器打开"></span>
         <button class="ws-mini" id="wsTunnelCopyBtn">复制</button>
         <button class="ws-mini" id="wsTunnelOpenBtn">在浏览器打开</button>
+        <span class="ws-hint">员工手机/电脑用，要密码</span>
+      </div>
+      <div class="ws-row" id="wsCatalogRow" style="display: none">
+        <span class="ws-label">外部客户</span>
+        <span class="ws-url" id="wsCatalogUrl" title="点一下用浏览器打开"></span>
+        <button class="ws-mini" id="wsCatalogCopyBtn">复制</button>
+        <button class="ws-mini" id="wsCatalogOpenBtn">在浏览器打开</button>
+        <span class="ws-hint">只读目录，只显示在售的编号/名称/封面</span>
+      </div>
+      <!-- 客户页来过几个人（2026-11-14 老板：「是否可以看到是否有外部人员访问」）。
+           ⚠️ 只显示"今天几次 + 最近一次是谁"，不记看过哪些商品 —— 客户一翻几十个，
+              记下来既吵又涨文件，他真正要知道的只是"有没有人来"。 -->
+      <div class="ws-row" id="wsVisitRow" style="display: none">
+        <span class="ws-label">客户访问</span>
+        <span class="ws-state" id="wsVisitText"></span>
       </div>
       <div class="ws-row" id="wsNoCfgRow" style="display: none">
         <span class="ws-warn" id="wsNoCfgText">网页版的配置文件还不存在</span>
@@ -267,14 +335,23 @@
            为什么不做"直接可编辑 + 保存配置一起提交"：
              · 「保存配置」那颗按钮管的是四个路径，手滑点一下不该动密码；
              · 密码改错=所有人都进不来，必须是一次独立的、明确的两步动作。
-           ⚠️ 打码（type=password）不是防谁，是别让它被截图/录屏顺手带出去。 -->
+           ⚠️ 打码（type=password）不是防谁，是别让它被截图/录屏顺手带出去。
+           2026-11-14 老板：「密码那边加个眼睛，要不然我不知道密码写了啥」——
+           光靠"点修改才看得到"的话，看一眼就得进编辑态，容易手滑改掉。
+           所以另给一颗眼睛：只读态也能临时看明文，改不了。 -->
       <label class="ws-label" for="ws_pw">外网密码</label>
-      <input id="ws_pw" type="password" readonly autocomplete="new-password"
-             placeholder="留空 = 不设密码（谁拿到外网链接谁就能改库）" />
-      <button class="ws-mini" id="wsPwEditBtn" type="button">修改</button>
+      <!-- 密码这一行单独包一层 flex：格子模板是「标签 | 输入 | 按钮」，而这里要塞
+           两个按钮（眼睛 + 修改）。直接并排加第三、四个按钮会把「修改」挤到下一行、
+           正好压在下方的说明文字上。 -->
+      <div class="ws-pwline">
+        <input id="ws_pw" type="password" readonly autocomplete="new-password"
+               placeholder="留空 = 不设密码（谁拿到外网链接谁就能改库）" />
+        <button class="ws-mini ws-eye" id="wsPwEye" type="button" title="看一眼现在的密码（只是看，改不了）">👁</button>
+        <button class="ws-mini" id="wsPwEditBtn" type="button">修改</button>
+      </div>
       <span class="ws-label"></span>
       <span class="ws-hint" id="wsPwHint" style="grid-column: 2 / -1">
-        只拦<b>外网（隧道）</b>来的人；同一局域网、本机都不弹。改完要重启服务才生效，所有设备都要重新输一次。
+        只拦<b>外网（隧道）</b>来的人；同一局域网、本机都不弹。登录要<b>用户名（tiantian）+ 密码</b>。改完要重启服务才生效，所有设备都要重新登一次。
       </span>
 
       <span class="ws-label"></span>

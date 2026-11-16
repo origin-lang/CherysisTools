@@ -1,0 +1,397 @@
+/*
+ * 客户页的样式（挂在随机路径 /p-xxxxxxxx 上，具体值见服务端的 catalogMount）。
+ * 刻意不引员工端那份 style.css：那一份有表格、抽屉、灯箱、弹层几百条规则，
+ * 客户页只需要"一列搜索 + 一堆卡片"，混用早晚会被某条全局规则带歪。
+ *
+ * 两条硬口径：
+ *   · 输入框字号 **16px 起**（低于 16，iOS 一聚焦就整页放大 —— 这个坑踩过好几次）；
+ *   · 顶栏和搜索框吸顶，客户往下翻也能随时改关键词。
+ */
+:root {
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --fg: #1c1f24;
+  --muted: #8b919b;
+  --line: #e6e8ec;
+  --soft: #fafbfc; /* 比 --card 再浅一档：翻页条中间那颗「1/7 页」胶囊的底（同员工端） */
+  --brand: #23a884;
+  --pad: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --card: #1e2126;
+    --fg: #e7e9ec;
+    --muted: #9aa1ab;
+    --line: #2b2f36;
+    --soft: #212428;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+}
+body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* 底部固定翻页条会盖住列表最后一行 —— 有翻页条时让出 49px
+   （36 按钮 + 上下各 6 内边距 + 1 边框）。改 .pager 的高度要同步改这里。 */
+body.has-pager {
+  padding-bottom: calc(49px + env(safe-area-inset-bottom));
+}
+
+/* 顶栏：标题一行 + 搜索一行，整体吸顶 */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: calc(10px + env(safe-area-inset-top)) var(--pad) 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+#sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 0 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.field .loop {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--muted);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 16px;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.field input::-webkit-search-cancel-button {
+  display: none;
+}
+.clr {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+.clr:active {
+  color: var(--fg);
+}
+
+/* 卡片：窄屏两列，宽一点三列，再宽四列 */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  padding: var(--pad);
+}
+/* ⚠️ 不能省：.grid 自己写了 display，作者样式会盖过浏览器给 [hidden] 的 display:none ——
+   少了这条，切到「排品」页签时目录那页的 60 张卡片还顶在最上面（老板 2026-11-16 现场抓到：
+   "排品为什么前面还会有那些其他的图片"）。.pager 那条是同一个坑。 */
+.grid[hidden] {
+  display: none;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.shot {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--bg);
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 没图 / 图挂了：留一块灰底 + 一行小字，别让卡片塌成半截 */
+.shot .none {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.shot.noimg img {
+  display: none;
+}
+.shot.noimg .none {
+  display: flex;
+}
+.meta {
+  padding: 8px 10px 10px;
+}
+.meta b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+}
+.meta span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* 翻页条（2026-11-14 定稿：版式照搬员工端列表页那一条）。
+   · `position: fixed` 钉在屏幕底部 —— 老板第一条意见是"不能常驻下面吗"，跟到底才翻得动没法用；
+   · 三件套与员工端**一模一样**：`‹ 上一页` · `[1/7 页 ▾]`（跳页下拉）· `下一页 ›`。
+     他原话"感觉那种更好用"，所以这边不再自己发明页码格子 —— 两处一致，学一次就够。
+   ⚠️ 中间那颗是 <select>，不是按钮：手机上弹的是系统自带的页列表（不用数字键盘）。
+   ⚠️ `.pager` 自己写了 display:flex，会把 `hidden` 属性盖掉 —— 必须显式补 `[hidden]`。
+   ⚠️ 这份 css 是客户页独立的，没有员工端那两条全局规则（`button{min-height:var(--tap)}` /
+      `select{...}`），所以高度、字号、边框在这里显式写一遍，值抄的员工端。
+   ⚠️ 固定条会盖住列表最后一行 —— 由 body.has-pager 的下边距让位（见上），
+      高度（36 + 上下各 6 + 1 边框 = 49）改这里的话那边要一起改。 */
+.pager {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px var(--pad) calc(6px + env(safe-area-inset-bottom));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+.pager[hidden] {
+  display: none;
+}
+/* 两侧「‹ 上一页 / 下一页 ›」：36 高、8px 方角、极淡描边（员工端 .pager button 那套） */
+.pager button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pager button:disabled {
+  opacity: 0.4;
+}
+/* 中间「1/7 页」：就是跳页下拉，外观做成胶囊（底色 --soft + --line 描边 + 品牌绿粗体）。
+   ⚠️ 字号**必须 16px**：iOS 聚焦到 font-size < 16 的下拉会把整页放大（客户页天天被手机打开）。
+   ▾ 用背景图画 —— select 里塞不了伪元素，也不想为它多套一层 DOM。 */
+.pager select.pj {
+  width: auto;
+  flex: none;
+  min-height: 36px;
+  padding: 6px 26px 6px 12px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--brand);
+  background-color: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-align: center;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2323a884' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 9px 6px;
+}
+.pager select.pj:disabled {
+  opacity: 0.4;
+}
+
+/* ===== 页签（目录 / 排品，2026-11-16）=====
+   老板的口味是「大胶囊」：40px 高、实心绿选中 —— 不做分段滑块、不套轨道框，
+   只认裸胶囊（进货单/补货跟踪那种）。 */
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tab {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.tab.on {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ===== 排品页签 =====
+   正常态 = 一组一张白卡：组号条 + 3×3（与电脑/手机端同一份 live_plan 数据）。
+   搜索态 = 摊平成卡片网格（复用目录的 .card / .shot / .meta，不另写一套）。
+   每个格子/卡片都是「下载原图」的链接（size=full&dl=1，一张原图几 MB，
+   页面本身只加载缩略图 —— 下载永远是一次明确的点击，不会顺着浏览偷偷拉原图）。 */
+.lgroup {
+  margin: var(--pad);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.lhead {
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.lgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+.lcell {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 1;
+  background: var(--bg);
+  overflow: hidden;
+}
+/* 没填的格子：占住 3×3 的位置但整体隐掉（不用 display:none，那会把格子塌掉） */
+.lcell.off {
+  visibility: hidden;
+}
+.lcell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lcell.noimg img {
+  display: none;
+}
+.lcell.noimg::after {
+  content: "无图";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* 编号条压在图片下沿：排品表的格子都有编号，客户对着一眼就能找 */
+.lcell b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 3px 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 搜索结果卡片里的「下载原图」：品牌绿描边胶囊，一眼知道这是按钮不是文字 */
+.meta .dl {
+  display: inline-block;
+  margin-top: 8px;
+  min-height: 30px;
+  line-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--brand);
+  border-radius: 999px;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.empty,
+.err {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.err button {
+  margin-top: 10px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 14px;
+}
+footer {
+  padding: 4px var(--pad) 24px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}

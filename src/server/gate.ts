@@ -37,6 +37,19 @@ export const FAIL_WINDOW_MS = 5 * 60_000;
 /** 撞线以后关多久（从最后一次试错起算）。他说自己人不可能错 10 次，所以关满一天 */
 export const LOCK_MS = 24 * 60 * 60_000;
 
+/**
+ * 员工用户名（2026-11-16 老板："只有密码不太安全"，要在登录页加一个**写死**的用户名）。
+ * 他报的是 "tian tian" 或中文「甜甜」—— 两个都认（大小写也不挑），免得他二选一再来回改。
+ * ⚠️ 用户名不是保密项（写死在代码里），它的作用是给密码门**再加一道要填的东西**：
+ * 撞密码的人现在还得先猜对用户名，而且用户名错也照常记一次失败、照样进小黑屋。
+ */
+const STAFF_USERS = ["tiantian", "甜甜"];
+
+export function checkUser(user: string): boolean {
+  const u = String(user ?? "").trim().toLowerCase();
+  return STAFF_USERS.some((s) => s.toLowerCase() === u);
+}
+
 /** 这次请求是不是从 Cloudflare 隧道进来的（= 外网） */
 export function isFromTunnel(req: IncomingMessage): boolean {
   return !!(req.headers["cf-connecting-ip"] || req.headers["cf-ray"]);
@@ -277,7 +290,7 @@ export function loginHtml(next: string, notice = ""): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="robots" content="noindex" />
-<title>输入密码</title>
+    <title>员工登录</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -297,6 +310,7 @@ export function loginHtml(next: string, notice = ""): string {
     border: 1px solid #d7dbe0; border-radius: 10px; background: #fff; color: #1f2328;
   }
   input:focus { outline: none; border-color: #23a884; }
+  input + input { margin-top: 10px; }
   button {
     width: 100%; height: 46px; margin-top: 14px; font-size: 15px; font-weight: 600;
     border: 0; border-radius: 10px; background: #23a884; color: #fff;
@@ -308,10 +322,12 @@ export function loginHtml(next: string, notice = ""): string {
 <body>
   <div class="card">
     <h1>克里希斯 · 商品工具</h1>
-    <p class="sub">这是外部访问，需要密码。登录一次记 30 天。</p>
+    <p class="sub">这是外部访问，需要用户名和密码。登录一次记 30 天。</p>
     <form method="post" action="/api/login">
+      <input id="user" name="user" type="text" autocomplete="username" autocapitalize="none"
+             spellcheck="false" placeholder="用户名" required autofocus />
       <input id="pw" name="password" type="password" inputmode="numeric"
-             autocomplete="current-password" placeholder="密码" required autofocus />
+             autocomplete="current-password" placeholder="密码" required />
       <button type="submit">进入</button>
     </form>
     <div id="err">${msg}</div>
@@ -326,11 +342,14 @@ export function loginHtml(next: string, notice = ""): string {
     fetch("/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: document.getElementById("pw").value })
+      body: JSON.stringify({
+        user: document.getElementById("user").value,
+        password: document.getElementById("pw").value
+      })
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) { location.replace(${JSON.stringify(n)}); return; }
-        err.textContent = j.error || "密码不对";
+        err.textContent = j.error || "用户名或密码不对";
       });
     }).catch(function () {
       err.textContent = "连不上，检查网络";
