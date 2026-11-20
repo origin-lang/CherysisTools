@@ -689,7 +689,11 @@ export function getDB(): ShopDB {
     return cached;
   }
   const c = core();
-  const productList = c.prepare("SELECT * FROM products ORDER BY code");
+  // 编号排序必须数值序：补零只有 3 位，A1000（4 位）按字典序会插到 A101 前面
+  // （2026-11-19 商品过千后真实踩到）。字母段排前、段内比数字，段内同号不可能（主键）。
+  const productList = c.prepare(
+    "SELECT * FROM products ORDER BY substr(code, 1, 1), CAST(substr(code, 2) AS INTEGER), code",
+  );
   const loadProducts = (): Product[] => {
     const rows = productList.all() as any[];
     return rows.map(mapProduct);
@@ -764,18 +768,18 @@ export function getDB(): ShopDB {
   const salesDateAll = c.prepare(`
     SELECT s.*, p.code, p.name FROM sales_record s
     JOIN products p ON p.id = s.product_id
-    WHERE s.date = ? ORDER BY p.code
+    WHERE s.date = ? ORDER BY substr(p.code, 1, 1), CAST(substr(p.code, 2) AS INTEGER), p.code
   `);
   const salesAll = c.prepare(`
     SELECT s.*, p.code, p.name FROM sales_record s
     JOIN products p ON p.id = s.product_id
-    ORDER BY s.date DESC, p.code
+    ORDER BY s.date DESC, substr(p.code, 1, 1), CAST(substr(p.code, 2) AS INTEGER), p.code
   `);
   const salesRange = c.prepare(`
     SELECT s.*, p.code, p.name FROM sales_record s
     JOIN products p ON p.id = s.product_id
     WHERE s.date >= ? AND s.date <= ?
-    ORDER BY s.date, p.code
+    ORDER BY s.date, substr(p.code, 1, 1), CAST(substr(p.code, 2) AS INTEGER), p.code
   `);
   const salesDel = c.prepare("DELETE FROM sales_record WHERE id = ?");
   const salesRowUpdate = c.prepare("UPDATE sales_record SET sold_qty = ?, refund_qty = ? WHERE id = ?");
@@ -1292,6 +1296,11 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
             }
             livePlanIns.run({ group_no: g, slot_no: s, code });
           }
+          // 最近排品更新时间（2026-11-17）：客户打开网页版看到可能是昨天排的单会误解，
+          // 前端拿这个提醒「这是 M月D日 排的单」。存在 settings 表（key/value），ISO 串。
+          // ⚠️ 手机端/电脑端所有排品写入都汇到本函数（保存/清空/导入），盖在这里全覆盖；
+          //    撤销/重做是整库快照回退、不走这里，那种情况时间戳保持旧值（可接受）。
+          settingSet.run("livePlanUpdated", nowStr());
         });
         tx();
       });

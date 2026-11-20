@@ -3691,7 +3691,7 @@ function openNewProduct() {
   $("npCost").oninput = upd;
   $("npSale").oninput = upd;
   upd();
-  $("npCode").value = nextAvailableCode("A") || "";
+  $("npCode").value = nextAvailableCode(activeCodePrefix()) || "";
   $("npCode").oninput = () => {
     const el = $("npCodeHint");
     if (!el) {
@@ -3699,7 +3699,7 @@ function openNewProduct() {
     }
     const v = String($("npCode").value || "").trim();
     const mm = v.match(/^([A-Za-z])/);
-    const prefix = mm ? mm[1].toUpperCase() : "A";
+    const prefix = mm ? mm[1].toUpperCase() : activeCodePrefix();
     const next = nextAvailableCode(prefix);
     el.textContent = `前缀 ${prefix} · 当前最小未用：${next || "已用完（9999 满，请换一个前缀）"}`;
   };
@@ -3747,7 +3747,7 @@ function openNewProduct() {
     if (!raw) {
       return;
     }
-    const c = canonicalCode(raw);
+    const c = canonicalCode(raw, activeCodePrefix());
     if (!c) {
       setHint(`「${raw}」编号格式不对`);
       return;
@@ -3776,7 +3776,7 @@ function openNewProduct() {
     inp.focus();
   };
   // 编号框的当前值（addNpSetChild 判「是不是自己」用）
-  const codeText = () => canonicalCode(String($("npCode").value || "").trim()) || "";
+  const codeText = () => canonicalCode(String($("npCode").value || "").trim(), activeCodePrefix()) || "";
   // ===== 新建弹窗选图片（2026-10-26）：先排队预览，建成后再传 =====
   // 图片挂编号目录下，新建时编号还没落库只能先排队；建成 toast 对上号才发 receiveImageData。
   let npImgFiles = [];
@@ -3822,7 +3822,7 @@ function openNewProduct() {
     if (isSet && !looksSet) {
       codeEl.value = nextAvailableCode("T") || "";
     } else if (!isSet && looksSet) {
-      codeEl.value = nextAvailableCode("A") || "";
+      codeEl.value = nextAvailableCode(activeCodePrefix()) || "";
     }
     codeEl.oninput(); // 重算「前缀 X · 当前最小未用」那行提示
   };
@@ -3964,7 +3964,7 @@ function openNewProduct() {
   };
   $("npCancel").onclick = closeModal;
   $("npSave").onclick = () => {
-    const codeRaw = canonicalCode($("npCode").value);
+    const codeRaw = canonicalCode($("npCode").value, activeCodePrefix());
     if (!codeRaw) {
       toast("编号格式不对（1 个字母 + 数字，最多 4 位，如 A001 / L007）");
       $("npCode").focus();
@@ -4542,7 +4542,7 @@ function openExportProducts() {
         if (!t) {
           return;
         }
-        const c = canonicalCode(t);
+        const c = canonicalCode(t, activeCodePrefix());
         if (c) {
           valid.push(c);
         } else {

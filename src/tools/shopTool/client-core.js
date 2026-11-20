@@ -263,7 +263,12 @@ window.toolClients = window.toolClients || {};
       return nowStr().slice(0, 7);
     }
 
-    function canonicalCode(raw) {
+    /**
+     * 编号归一，口径出处 = pricing.ts 的 canonicalCode（parity 自检逐例比对钉着，签名要同步）。
+     * `def` = 裸数字（如 356）归到哪一段：现场输入的调用方传 activeCodePrefix()；
+     * 不传退回 A。带字母的输入永远精确（a7 → A007），不受当前段影响。
+     */
+    function canonicalCode(raw, def) {
       const s = String(raw ?? "").trim();
       let m = s.match(/^([A-Za-z])(\d{1,4})$/);
       let prefix = "A";
@@ -276,6 +281,8 @@ window.toolClients = window.toolClients || {};
         if (!m) {
           return null;
         }
+        const d = String(def ?? "").trim().toUpperCase();
+        prefix = /^[A-Z]$/.test(d) && d !== "T" ? d : "A";
         digits = m[1];
       }
       const n = Number(digits);
@@ -283,6 +290,17 @@ window.toolClients = window.toolClients || {};
         return null;
       }
       return prefix + String(n).padStart(3, "0");
+    }
+
+    /**
+     * 「当前编号段」（2026-11-19 换段机制）：settings 表 active_code_prefix，settingsLoaded 下发。
+     * 裸数字（如 356）归这段；带字母的输入永远精确。没读到/不合法退回 A。
+     */
+    function activeCodePrefix() {
+      const p = String((state.settings && state.settings.active_code_prefix) || "")
+        .trim()
+        .toUpperCase();
+      return /^[A-Z]$/.test(p) && p !== "T" ? p : "A";
     }
 
     /** 某个前缀下最小的未用编号（填空号；1~9999），已用完返回 null。仅前端扫描 state.products。 */

@@ -248,7 +248,22 @@ export interface ServerStatus {
   tunnel?: TunnelBrief | null;
   /** 客户页的访问情况（服务没跑时为 null；外网请求拿不到，见 pingVisits） */
   visits?: VisitBrief | null;
+  /** 配置里写的端口在跑，但**不在这个端口上**：面板要说明白，否则用户以为自己没起服务。
+   *  2026-11-17 老板：「没显示啊 只有局域网的，终端是有输出的」——就是踩的这个。 */
+  portNote?: { configured: number; actual: number };
 }
+
+/**
+ * 配置端口没东西时，顺手看这几个常见端口里谁在跑本服务。
+ *
+ * 为什么要猜：**这个项目里有两份互不相读的配置** —— 扩展目录那份（默认 666）和
+ * 仓库根那份（667）。谁用手边的 cmd / 面板起服务，就跑在谁那份的端口上；
+ * 面板却只按**扩展目录那份**的端口去探。一旦用户拿另一份起的，面板就整屏空白
+ * （2026-11-17 老板：「只有局域网的，终端是有输出的」——终端里地址明明打出来了）。
+ *
+ * 只认 `/api/ping` 回 `ok:true` 的：别的程序恰好占着 667 也不算，别把人往错的地方带。
+ */
+const FALLBACK_PORTS = [666, 667, 668, 669];
 
 /** 外网地址那点信息：面板只需要"能不能给地址、给的哪个、为什么没有、连了多久" */
 export interface TunnelBrief {
@@ -282,7 +297,11 @@ function pingJson(port: number, token: string): Promise<any | null> {
         host: "127.0.0.1",
         port,
         path: "/api/ping",
-        timeout: 1500,
+        // 1.5 秒太紧（2026-11-17）：服务端是单线程，正在重建几百张缩略图 / 跑排品长图时
+        // 一次 ping 要排到几秒后 —— 超时 → 面板拿不到 tunnel → 「外网」整块消失，
+        // 看起来就像"根本没有外网"。TCP 握手不受影响（内核完成），所以端口探活还是 true，
+        // 于是现象特别迷惑：服务"在跑"，但外网地址不见。
+        timeout: 3000,
         headers: token ? { "x-cherysis-token": token } : {},
       },
       (res) => {
@@ -397,6 +416,60 @@ export function reloadPaths(port: number, token: string): Promise<string[] | nul
   });
 }
 
+/**
+ * 让正在跑的服务把外网隧道**扔掉重起一条**（2026-11-17）。
+ *
+ * 用武之地：trycloudflare 的 quick tunnel 会被 Cloudflare 那头悄悄回收 ——
+ * 进程还活着、链接已经死了（日志里一直刷 `Unauthorized: Tunnel not found`）。
+ * 看门人只判"进程活着没"，重启服务也没用（重启会接管同一条死隧道），
+ * 唯一的解法是杀掉 cloudflared 重起。客户不会开任务管理器 → 面板上一颗按钮替他点。
+ *
+ * 返回 `false` = 服务没回话（没跑 / 是旧版服务、还不认这个接口）→ 调用方提示"要重启服务"。
+ * ⚠️ 这里只把**指令**送到，不等新地址：cloudflared 要 5~15 秒才连上，
+ *    地址由面板的 5 秒轮询自己刷出来（别在这儿死等，会把面板卡住）。
+ */
+export function restartTunnel(port: number, token: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!port) {
+      resolve(false);
+      return;
+    }
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/api/tunnel-restart",
+        method: "POST",
+        // 服务那边是**同步**的 taskkill（要杀整棵进程树，实测 1.5~1.8 秒），
+        // 给 5 秒余量；再久就是服务卡住了，别让人对着按钮干等
+        timeout: 5000,
+        headers: token ? { "x-cherysis-token": token } : {},
+      },
+      (res) => {
+        let buf = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: string) => {
+          buf += c;
+        });
+        res.on("end", () => {
+          try {
+            const j = JSON.parse(buf);
+            resolve(!!(j && j.ok));
+          } catch {
+            resolve(false);
+          }
+        });
+      },
+    );
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
 export function serverStatus(extDir: string): ServerStatus {
   const cfgPath = serverConfigPath(extDir);
   const cfg = readServerConfig(cfgPath);
@@ -418,6 +491,23 @@ export function serverStatus(extDir: string): ServerStatus {
 export async function serverStatusAsync(extDir: string): Promise<ServerStatus & { running: boolean }> {
   const s = serverStatus(extDir);
   s.running = await portInUse(s.port);
+  // 配置那份端口上没服务 → 看看是不是拿另一份配置起的（666 / 667 / 668 / 669 这几个常用端口）。
+  // 不这么兜的话，面板会显示"服务未启动"、外网地址整段消失，人却对着终端里的地址发愣。
+  if (!s.running) {
+    const configured = s.port;
+    for (const p of FALLBACK_PORTS) {
+      if (p === configured || !(await portInUse(p))) {continue;}
+      // ⚠️ 必须确认"是本服务"：优先带上配置里的 token 问一次；老实例可能没设 token，
+      // 所以 token 为空时再裸问一次。别的程序占着这个端口时，两问都会失败，就跳过。
+      const j = (await pingJson(p, s.cfg?.token || "")) || (await pingJson(p, ""));
+      if (j && j.ok === true) {
+        s.port = p;
+        s.running = true;
+        s.portNote = { configured, actual: p };
+        break;
+      }
+    }
+  }
   // 只有服务真在跑才问隧道：没跑时这一问必然超时，白等 1.5 秒
   if (s.running) {
     // 两个都问同一条 /api/ping，串着问最坏要等 3 秒 → 并行

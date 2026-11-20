@@ -139,7 +139,7 @@ function main() {
       return null;
     }
     return {
-      canonicalCode: new Function(`return function canonicalCode(raw) {\n${bodies.canonicalCode}\n}`)(),
+      canonicalCode: new Function(`return function canonicalCode(raw, def) {\n${bodies.canonicalCode}\n}`)(),
       applyExpr: new Function(`return function applyExpr(cost, expr) {\n${bodies.applyExpr}\n}`)(),
       calcPrice: new Function("round2", "applyExpr", `return function calcPrice(cost, rule) {\n${bodies.calcPrice}\n}`)((v) => Math.round(v * 100) / 100, new Function(`return function applyExpr(cost, expr) {\n${bodies.applyExpr}\n}`)()),
     };

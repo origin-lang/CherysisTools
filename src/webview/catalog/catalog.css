@@ -372,6 +372,21 @@ h1 {
   text-decoration: none;
 }
 
+/* 排品「最近更新日期」常驻显示（2026-11-19）：非今天 → 琥珀（"注意这不是今天的"），
+   今天 → .today 灰调纯信息。跟员工手机端 liveorder.css 同一套配色口径。 */
+.stamp {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #854f0b;
+  background: #faeeda;
+  border-radius: 8px;
+}
+.stamp.today {
+  color: var(--muted);
+  background: #f1f1ee;
+}
+
 .empty,
 .err {
   padding: 40px 16px;

@@ -1343,7 +1343,8 @@ const liveFn = (name) => {
       "loAddBtn",
       "loMeta",
       "loList",
-      "loClearBtn",
+      "loCfg",
+      "loCfgClear",
     ]) {
       if (!new RegExp('id="' + id + '"').test(html)) {
         fails.push(`点单排款的骨架缺 #${id}：那一块点了没反应`);
@@ -1406,8 +1407,26 @@ const liveFn = (name) => {
       if (!/\.lv-addbar\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
         fails.push("liveorder.css 缺 .lv-addbar[hidden]{display:none}：切到点单时「加一组/生成长图」底栏还浮着");
       }
-      if (!/\.lo-clear\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
-        fails.push("liveorder.css 缺 .lo-clear[hidden]{display:none}：没单子时「清空点单」也一直露着");
+      // 2026-11-17：清空入口从列表尾巴撤到顶栏 ⚙——尾巴按钮必须不在，分发必须在
+      if (/loClearBtn/.test(html)) {
+        fails.push("index.html 还有 #loClearBtn：清空入口已在顶栏 ⚙（点单视图），列表尾巴的按钮要撤掉");
+      }
+      if (/\.lo-clear/.test(locss)) {
+        fails.push("liveorder.css 还有 .lo-clear 样式：按钮已撤，死样式要清掉");
+      }
+      if (!/planCfg/.test(lo) || !/state\.view === "order"/.test(lo)) {
+        fails.push("liveorder.js 没有把 ⚙ 按视图分发：点单视图点 ⚙ 该开设置子页面 #loCfg，排品表照旧弹设置");
+      }
+      // 2026-11-17 晚老板：⚙ 在点单视图要弹**子页面**（像排品表那样），清空他自己点
+      if (!/function openCfg\(/.test(lo) || !/loCfgClear/.test(lo)) {
+        fails.push("liveorder.js 缺设置子页面（openCfg/#loCfgClear）：点单视图的 ⚙ 没有子页面，以后加功能没地方放");
+      }
+      if (!/clearLiveOrders/.test(lo) || !/window\.confirm/.test(lo)) {
+        fails.push("liveorder.js 的清空没有一次确认弹窗：要跟排品表「清空所有格子」同款（点一下→弹窗确认→才清）");
+      }
+      // 「好了」按钮撤了（老板：好奇怪）：两颗都要不在，关=点弹层外面
+      if (/liveCfgClose|loCfgClose/.test(html)) {
+        fails.push("设置弹层还有「好了」按钮（liveCfgClose/loCfgClose）：老板 11-17 晚撤了，点弹层外面灰蒙层就关");
       }
       if (!/\.lo-addbar input\s*\{[\s\S]{0,200}?font-size:\s*16px/.test(locss)) {
         fails.push(".lo-addbar input 字号不是 16px：iOS 上聚焦输入框会**整页放大**");
@@ -1898,14 +1917,17 @@ const rsFn = (name) => {
 // ⚠️ 这一段摆在 restock 那个大 if **外面**：进货单的卡点（pjs / purchase.css）跟补货跟踪的入口无关，
 //   放进去的话 restock.js 一旦缺失会连着把进货单的断言一起跳过。
 {
-  // (a) 进货单顶栏「＋ 新建」删掉（老板："我觉得不需要有点多余了嘛"）。
-  //     新建只剩日历那天卡里的 [data-newday]。断言钉死"不许复活"：
-  //     那颗按钮只能建"今天"，想建别的日子还得进去再改日期，本来就多余。
+  // (a) 进货单顶栏「＋ 新建」删掉（2026-10-18 老板嫌多余；2026-11-17 加回「＋建今天的单」
+  //     试了一轮又撤：老板「算了还是不要＋了」）。新建只走日历那天卡里的 [data-newday]。
+  //     ⚠️ 两代 id 都钉死不许复活：purchaseNewBtn（初代）/ purchaseTodayBtn（二代的试验品）。
   if (/id="purchaseNewBtn"/.test(html)) {
     fails.push("进货单顶栏又出现 purchaseNewBtn（＋ 新建）：老板嫌多余删掉了，新建走日历那天卡里的「新建这天的单」");
   }
   if (/purchaseNewBtn/.test(pjs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, ""))) {
     fails.push("purchase.js 里还在引用 purchaseNewBtn：按钮已经删了，这行挂不上、会当场抛错");
+  }
+  if (/id="purchaseTodayBtn"/.test(html) || /purchaseTodayBtn/.test(pjs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, ""))) {
+    fails.push("进货单顶栏的「＋建今天的单」（purchaseTodayBtn）还在：老板 11-17 试完说「算了还是不要＋了」，撤掉");
   }
   if (!/data-newday=/.test(pjs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, ""))) {
     fails.push("进货单日历的「新建这天的单」（data-newday）不见了：新建入口彻底没了");

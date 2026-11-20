@@ -53,6 +53,9 @@
          搜索时 = 摊平成卡片网格，只搜**排品里这些**编号/名称，不给全库搜索。
          每个商品都带一条「下载原图」接口链接（/api/catalog/img?size=full&dl=1）。 -->
     <section id="liveView" hidden>
+      <!-- 排品「最近更新日期」常驻显示（2026-11-19，老板：客户也该知道这单什么时候排的）：
+           数据是 /api/liveplan 的 planUpdated（settings 表 livePlanUpdated）；catalog.js 画/藏。 -->
+      <p id="liveStamp" class="stamp" hidden></p>
       <p id="liveEmpty" class="empty" hidden></p>
       <div id="liveGroups"></div>
       <div id="liveHits" class="grid" hidden></div>

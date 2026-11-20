@@ -240,6 +240,10 @@
           ? String(state.settings.font_size)
           : "13";
       }
+      const cpSel = $("setCodePrefix");
+      if (cpSel) {
+        cpSel.value = String(state.settings.active_code_prefix || "A").toUpperCase();
+      }
       updateNameTemplatePreview();
       renderDbPath();
     }

@@ -24,7 +24,7 @@
     if (m < 1) {return "刚刚连上";}
     if (m < 60) {return m + " 分钟";}
     var h = Math.floor(m / 60);
-    if (h < 24) {return h + " 小时 " + (m % 60 ? (m % 60) + " 分" : "");}
+    if (h < 24) {return h + " 小时" + (m % 60 ? " " + (m % 60) + " 分" : "");}
     return Math.floor(h / 24) + " 天 " + (h % 24) + " 小时";
   }
 
@@ -39,6 +39,16 @@
    * 地址只认服务刚给的那一个（不许自己拼、不许存文件下次用）：quick tunnel 的域名是
    * Cloudflare 现分配的，存下来的下次一定是死的。客户链接 = 同一个域名 + `/c`。
    */
+  /**
+   * 上一次**真拿到**的隧道状态。
+   *
+   * 为什么要留一份（2026-11-17 老板：「外网明明有状态 但就是不在面板里显示网址」）：
+   * 面板每 5 秒问一次 /api/ping，服务端是单线程，正在重建缩略图/出长图时这一问可能几秒才回，
+   * 于是**偶发一次**拿不到。要是每次都拿"这一轮的结果"重画，地址就会一闪一闪、甚至长时间消失 ——
+   * 而服务其实好得很（终端里地址一直在）。地址一旦露过面，就不该因为一次没问到而消失。
+   */
+  var lastTunnel = null;
+
   function renderTunnel(t) {
     var stRow = $("wsTunRow");
     var inner = $("wsTunnelRow");
@@ -46,18 +56,52 @@
     state.tunnelUrl = "";
     state.catalogUrl = "";
     if (!t) {
-      stRow.style.display = "none";
+      if (lastTunnel && lastTunnel.state === "up" && lastTunnel.url) {
+        // 这一轮没问到，但上一轮有地址：继续显示，只标一句"这是上一次的"
+        paintTunnel(lastTunnel, true);
+        return;
+      }
+      // ⚠️ 一次都没拿到过时**也不能把卡藏掉**（老板：「没显示啊 只有局域网的」）：
+      // 服务在跑却没拿到地址时，把原因写在灯旁边，人才知道该去看服务那个终端。
+      // 整张卡的显隐归 renderStatus 按 running 管（服务没跑才收起来）。
+      stRow.style.display = "";
+      var d0 = $("wsTunDot");
+      var t0 = $("wsTunText");
+      if (d0) {d0.className = "ws-dot warn";}
+      if (t0) {
+        t0.textContent = "没问到状态（服务可能正忙；去它那个终端看外网地址，或点右边重启外网隧道）";
+      }
       inner.style.display = "none";
       cat.style.display = "none";
       return;
     }
+    if (t.state === "up" && t.url) {
+      lastTunnel = { state: t.state, url: t.url, since: t.since, catalogPath: t.catalogPath };
+    } else {
+      lastTunnel = null; // 明确拿到"不在线"就以它为准，别拿旧地址糊弄人
+    }
+    paintTunnel(t, false);
+  }
+
+  /** stale = 这条是上一次取到的（本轮没问到），状态后面加一句说明 */
+  function paintTunnel(t, stale) {
+    var stRow = $("wsTunRow");
+    var inner = $("wsTunnelRow");
+    var cat = $("wsCatalogRow");
     var dot = $("wsTunDot");
     var txt = $("wsTunText");
     stRow.style.display = "";
+    // state=off（配置里 tunnel: false）时没有"旧隧道"可重启，按钮收起来 ——
+    // 留着就是一颗点了必然报错的按钮。
+    var rb = $("wsTunRestartBtn");
+    if (rb) {
+      rb.style.display = t.state === "off" ? "none" : "";
+    }
     var up = t.state === "up" && !!t.url;
     if (up) {
       dot.className = "ws-dot up";
-      txt.textContent = "在线" + (t.since ? "，" + durText(Date.now() - t.since) : "");
+      txt.textContent =
+        "在线" + (t.since ? "，" + durText(Date.now() - t.since) : "") + (stale ? "（本次没问到，这是上一次的地址）" : "");
     } else if (t.state === "starting") {
       dot.className = "ws-dot warn";
       txt.textContent = t.error || "正在连接…（一般 5~10 秒）";
@@ -136,14 +180,52 @@
     $("wsState").textContent = state.running ? "服务已启动" : "服务未启动";
     const btn = $("wsMainBtn");
     btn.textContent = state.running ? "⏹ 停止网页版服务" : "▶ 启动网页版服务";
+    // 2026-11-17 老板定「方案二」：停止态换成**半透明红底 + 红字**（跟一键同步的绿/粉同体系）。
+    // 启停是同一个按钮切状态，颜色不分开就只能靠读字，太容易凭肌肉记忆误点。
+    btn.classList.toggle("stop", state.running);
     btn.title = state.running ? "停掉监听这个端口的服务进程" : "在 VS Code 里开一个终端跑服务";
     $("wsUrlRow").style.display = state.running ? "" : "none";
     $("wsUrl").textContent = state.url;
+    // 「外网」那张卡只在服务没跑时收起来；服务在跑就一定要露出来 ——
+    // 哪怕暂没问到隧道状态也要露（见 renderTunnel 里的 !t 分支），
+    // 整块消失比"没拿到"更容易让人以为坏了。
+    const net = $("netBlock");
+    if (net) {
+      net.style.display = state.running ? "" : "none";
+    }
+    // 提示跟着状态走（2026-11-17）：原来是一句写死的"点「启动」…"，
+    // 服务跑起来之后按钮已经变成「停止」，这句话就成了废话还自相矛盾
+    const hint = $("wsHint");
+    if (hint) {
+      hint.textContent = state.running
+        ? "服务在另一个终端里跑（Ctrl+C 或关掉它即停）；手机要连同一个 Wi-Fi。"
+        : "点「启动」会开一个终端跑服务（Ctrl+C 即停）；手机要连同一个 Wi-Fi。";
+      // 配置里写的端口和实际在跑的端口不是一个（这个项目有两份互不相读的配置：
+      // 扩展目录那份 666、仓库根那份 667）。不说清楚的话，人会以为"我明明起了服务"，
+      // 却看着面板说"服务未启动"、外网地址整段不见 —— 2026-11-17 就是这么卡住的。
+      if (s.portNote) {
+        hint.textContent =
+          "配置里写的是 " +
+          s.portNote.configured +
+          " 端口，实际在跑的是 " +
+          s.portNote.actual +
+          "（用另一份配置起的）。要把两边统一：改下面配置里的端口再「保存配置」，然后重启服务。";
+      }
+    }
     renderTunnel(s.tunnel);
     renderVisits(s.visits);
-    $("wsAutoState").textContent = state.autostart ? "已设置（登录时自动起）" : "未设置";
+    // 值只留两个字的短版（2026-11-17）：原来"已设置（登录时自动起）"在窄侧栏里
+    // 会把行撑成两截、按钮跟着歪；细节挪进按钮的悬停提示。
+    $("wsAutoState").textContent = state.autostart ? "已设置" : "未设置";
     $("wsAutoBtn").textContent = state.autostart ? "取消开机自启" : "设为开机自启";
+    $("wsAutoBtn").title = state.autostart
+      ? "已注册计划任务（登录时自动起服务），点这里取消"
+      : "注册一个计划任务，开机登录后自动起服务";
     $("wsCfgPath").textContent = s.configPath ? "配置文件：" + s.configPath : "";
+    const ver = $("wsVer");
+    if (ver) {
+      ver.textContent = s.ver ? "面板 v" + s.ver : "";
+    }
     renderCacheHint(s.fields && s.fields.cacheDir, s.cacheDefault);
     renderCmdList(s.cmdNames);
     if (s.configError) {
@@ -277,10 +359,24 @@
     // 本机缓存那一项 vscode === null，永远不参与（它没有"VS Code 侧的值"可比）
     const comparable = (rows || []).filter(function (r) {return r.vscode !== null;});
     const hasVs = comparable.some(function (r) {return String(r.vscode || "").trim();});
-    // 没有可比项 / VS Code 那边一项都没填 → 真的没东西可抄，藏（不是"藏起来让人找"）
-    const show = comparable.length > 0 && hasVs;
+    // 2026-11-17：不再"没东西可抄就把整行藏掉" —— 老板两次问「一键同步去哪了」。
+    // 藏起来的按钮等于没有：没有可比项时**照样露出来**，只是置灰 + 一句说清为什么。
+    const show = comparable.length > 0;
     row.style.display = show ? "" : "none";
     if (!show) {return;}
+    // 2026-11-17 老板：按钮不能全灰，得一眼看出状态 ——
+    //   一致 = 浅绿、会盖掉 = 浅粉、没东西可抄 = 浅黄。只切底色，不动"常显"和 disabled 逻辑。
+    function paint(cls) {
+      btn.classList.remove("mint", "pink", "sand");
+      btn.classList.add(cls);
+    }
+    btn.disabled = !hasVs;
+    if (!hasVs) {
+      paint("sand");
+      btn.textContent = "VS Code 那边还没填路径，没东西可抄";
+      if (warn) {warn.style.display = "none";}
+      return;
+    }
     // 已经填着路径、且两边不同的那些项，点了就会被盖掉 —— 提醒必须摆在按钮旁边
     const overwrite = comparable.some(function (r) {
       return r.status === "diff" && !!String(r.vscode || "").trim() && !!String(r.server || "").trim();
@@ -290,13 +386,21 @@
     });
     if (warn) {
       warn.style.display = overwrite ? "" : "none";
-      warn.textContent = "会盖掉网页版现在的路径";
+      // 2026-11-17：原来写「会盖掉网页版现在的路径」12 个字，300px 侧栏里
+      // 一行放不下（52 标签 + 提醒 + 按钮 ≈ 322px），粉色按钮被挤到第二行，
+      // 看着像坏了。收成 6 个字，完整解释仍然在按钮的悬停提示里。
+      warn.textContent = "会盖掉现有的";
     }
-    btn.textContent = overwrite
-      ? "以 VS Code 为准，覆盖网页版"
-      : same
-        ? "和 VS Code 已经一致（点一下再确认一次）"
+    // 文案要短（2026-11-17 老板：「那个和 VS Code 已经一致太长了那个按钮」）：
+    // 这颗按钮拉满整行，长句子在窄侧栏会折两行，把绿条撑成一块。
+    // 状态只影响措辞，不影响存在（藏起来 = 没有，见上面）。
+    btn.title = same
+      ? "两边已经指向同一份目录；点一下会按 VS Code 那边再抄一次（结果不变）"
+      : overwrite
+        ? "把 VS Code 的两个路径写进网页版，会盖掉现在填的"
         : "把 VS Code 的两个路径写进网页版";
+    btn.textContent = overwrite ? "用 VS Code 的覆盖" : same ? "两边路径已一致" : "抄 VS Code 的路径过来";
+    paint(overwrite ? "pink" : same ? "mint" : "sand");
   }
 
   // 表单只填一次（轮询回来的每次都一样，反复写会打断用户正在输入的光标）
@@ -375,19 +479,15 @@
       $("wsCopyBtn").onclick = function () {
         if (state.url) {post({ type: "copyUrl" });}
       };
-      $("wsOpenBtn").onclick = function () {
-        if (state.url) {post({ type: "openUrl" });}
-      };
-      // 点地址本身也能直接跳浏览器（要复制地址才点「复制」）
+      // 2026-11-17：三颗「在浏览器打开」按钮撤了（老板嫌"太多弄在一起"）。
+      // 功能没丢 —— 地址本身一直绑着 openUrl/openTunnel（见下面三处 .ws-url），
+      // 点链接就是打开；行里只留高频的「复制」。
       $("wsUrl").onclick = function () {
         if (state.url) {post({ type: "openUrl" });}
       };
       // 外网地址：把当前这一串原样发给后端（它只认 trycloudflare 的形状），不在前端拼
       $("wsTunnelCopyBtn").onclick = function () {
         if (state.tunnelUrl) {post({ type: "copyTunnel", value: state.tunnelUrl });}
-      };
-      $("wsTunnelOpenBtn").onclick = function () {
-        if (state.tunnelUrl) {post({ type: "openTunnel", value: state.tunnelUrl });}
       };
       $("wsTunnelUrl").onclick = function () {
         if (state.tunnelUrl) {post({ type: "openTunnel", value: state.tunnelUrl });}
@@ -396,14 +496,31 @@
       $("wsCatalogCopyBtn").onclick = function () {
         if (state.catalogUrl) {post({ type: "copyTunnel", value: state.catalogUrl });}
       };
-      $("wsCatalogOpenBtn").onclick = function () {
-        if (state.catalogUrl) {post({ type: "openTunnel", value: state.catalogUrl });}
-      };
       $("wsCatalogUrl").onclick = function () {
         if (state.catalogUrl) {post({ type: "openTunnel", value: state.catalogUrl });}
       };
       $("wsStopCmdBtn").onclick = function () {
         post({ type: "stopCmd" });
+      };
+      /**
+       * 重启外网隧道（2026-11-17）：客户说链接打不开时点这个。
+       *
+       * 不弹确认：VS Code 的 webview 里 window.confirm 是空操作（不会弹也不会等），
+       * 而且这颗按钮本来就是"救急"——拦一道只会让人多点一次。代价写在按钮 tooltip 和
+       * 日志里（地址会变、旧链接作废），够清楚了。
+       *
+       * ⚠️ 必须自己把按钮恢复：服务是**旧版本**（不认这个接口）时状态一直是"在线"，
+       *    没有任何一次 renderTunnel 会把按钮改回来，"重启中…"就会永远停在那儿。
+       */
+      $("wsTunRestartBtn").onclick = function () {
+        const b = $("wsTunRestartBtn");
+        b.disabled = true;
+        b.textContent = "重启中…";
+        post({ type: "tunnelRestart" });
+        setTimeout(function () {
+          b.disabled = false;
+          b.textContent = "重启外网隧道";
+        }, 4000);
       };
       $("wsAutoBtn").onclick = function () {
         post({ type: "autostart", value: !state.autostart });

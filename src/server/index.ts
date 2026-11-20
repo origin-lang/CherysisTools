@@ -798,6 +798,39 @@ async function main(): Promise<void> {
         return;
       }
 
+      // 手动重启外网隧道（2026-11-17）。
+      //
+      // 为什么要这个口子：quick tunnel 会被 Cloudflare 那头**悄悄回收** —— 本机
+      // cloudflared.exe 明明还活着，日志里却一直刷 `Unauthorized: Tunnel not found`，
+      // 链接早就死了。看门人只判"进程活着没"，这种"活着的死隧道"它永远发现不了；
+      // 而且重启服务也没用（重启会按 meta 接管同一条死隧道，地址也不换）。
+      // 唯一的解法就是把 cloudflared 杀掉让服务重起一条 —— 老板把安装包给了客户，
+      // 客户不会开任务管理器，所以面板上要有一颗按钮替他点。
+      //
+      // ⚠️ 只给本机：能"杀进程"的口子绝不能从外网开（隧道来的请求一律 403），
+      //    跟 /api/reload-paths、/api/gate/unlock 是同一道规矩。
+      // ⚠️ 地址必换：quick tunnel 的域名是 Cloudflare 现分配的。
+      if (p === "/api/tunnel-restart") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "只收 POST" });
+          return;
+        }
+        if (isFromTunnel(req)) {
+          sendJson(res, 403, { ok: false, error: "只给本机用" });
+          return;
+        }
+        if (!tunnel) {
+          sendJson(res, 200, { ok: false, error: "这个服务没开外网隧道" });
+          return;
+        }
+        tunnel.restart();
+        console.log("");
+        console.log("♻️ 面板要求重启外网隧道：已杀掉旧的，正在换一条新的（地址会变，几秒后打在这里）");
+        console.log("");
+        sendJson(res, 200, { ok: true, tunnel: tunnel.status() });
+        return;
+      }
+
       if (p === "/api/invoke") {
         if (req.method !== "POST") {
           sendJson(res, 405, { ok: false, error: "只收 POST" });
@@ -934,7 +967,9 @@ async function main(): Promise<void> {
           ok: true,
           groups: out,
           total: out.reduce((n, g) => n + g.cells.length, 0),
-          updatedAt: rev.at,
+          // 排品「最近更新日期」（2026-11-19）：settings 表盖的 livePlanUpdated（排品专用口径），
+          // 客户页排品页签显示「什么时候排的」。别用 rev.at —— 那是整库写时间，口径不对。
+          planUpdated: getDB().getSetting("livePlanUpdated"),
         });
         return;
       }

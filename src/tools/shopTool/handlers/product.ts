@@ -1,6 +1,14 @@
 import { Handler, HandlerCtx } from "./types.js";
 import { SaleRule } from "../db.js";
-import { canonicalCode, calcPrice, round2, todayStr, applyExpr, normalizeRule } from "../pricing.js";
+import {
+  canonicalCode,
+  calcPrice,
+  round2,
+  sanitizePrefix,
+  todayStr,
+  applyExpr,
+  normalizeRule,
+} from "../pricing.js";
 import {
   IMPORTABLE_FIELD_ORDER,
   normText,
@@ -365,9 +373,12 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
     };
   };
 
+  /** 「当前编号段」（2026-11-19 换段机制）：新建/改号输裸数字时落到当批上（带字母永远精确） */
+  const activePrefix = () => sanitizePrefix(h.db.getSetting("activeCodePrefix"));
+
   return {
     addProduct(msg) {
-      const code = canonicalCode(msg.code);
+      const code = canonicalCode(msg.code, activePrefix());
       if (!code) {
         log("❌编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
         return;
@@ -430,7 +441,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       const childCodes: string[] = [];
       if (isSet) {
         for (const raw of Array.isArray(msg.childCodes) ? msg.childCodes : []) {
-          const cc = canonicalCode(raw);
+          const cc = canonicalCode(raw, activePrefix());
           if (!cc || cc === code) {
             log(`❌子编号「${raw}」不合法（或与套装自己同号）`);
             return;
@@ -514,7 +525,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       const snap = h.snapshot();
       let gradeRuleCreated = false;
       if (field === "code") {
-        const code = canonicalCode(msg.value);
+        const code = canonicalCode(msg.value, activePrefix());
         if (!code) {
           log("❌编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
           return;

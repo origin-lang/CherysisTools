@@ -244,6 +244,109 @@
       .data-table tbody tr.sel td {
         background: rgba(35, 168, 132, 0.16);
       }
+      /* ===== 每日销售 · 订单统计（client-orderstat.js）=====
+         交互：按住拖一片框选（高亮保持，右键弹菜单复制 / Ctrl+C 也行）、
+         双击单格直接复制。框选要按住划过单元格，所以数据格 user-select:none
+         （不然拖的时候浏览器自己选文字，跟选区层打架）。
+         名称列显示**订单原文**、省略号截断悬浮看全文（老板：编号在左、原文对照）。 */
+      #ostTableWrap td {
+        user-select: none;
+        cursor: cell;
+      }
+      #ostTableWrap td.ost-sel {
+        background: rgba(35, 168, 132, 0.22);
+      }
+      #ostTableWrap table {
+        table-layout: fixed;
+        width: 100%;
+      }
+      #ostTableWrap td {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      #ostTableWrap .ost-th-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #ostTableWrap .ost-sort {
+        background: none;
+        border: none;
+        min-height: 0;
+        padding: 0 3px;
+        font-size: 10px;
+        line-height: 1;
+        color: var(--vscode-descriptionForeground);
+        cursor: pointer;
+        flex: none;
+      }
+      #ostTableWrap .ost-sort.on {
+        color: var(--vscode-charts-green, #23a884);
+        font-weight: 700;
+      }
+      #ostTableWrap th.ost-th.sorted .ost-th-label {
+        color: var(--vscode-charts-green, #23a884);
+      }
+      #ostTableWrap .ost-rs {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 9px;
+        height: 100%;
+        cursor: col-resize;
+        user-select: none;
+      }
+      #ostTableWrap .ost-rs:hover {
+        background: rgba(35, 168, 132, 0.3);
+      }
+      .ost-toggles {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .ost-tg {
+        background: transparent;
+        border: 1px solid rgba(128, 128, 128, 0.4);
+        color: var(--vscode-descriptionForeground);
+        border-radius: 999px;
+        padding: 2px 12px;
+        font-size: 12px;
+        min-height: 0;
+        cursor: pointer;
+      }
+      .ost-tg.on {
+        background: var(--vscode-charts-green, #23a884);
+        border-color: var(--vscode-charts-green, #23a884);
+        color: #fff;
+      }
+      .ost-tg.off {
+        opacity: 0.55;
+        text-decoration: line-through;
+      }
+      #ostTableWrap .ost-ok {
+        color: var(--vscode-charts-green, #23a884);
+      }
+      #ostTableWrap .ost-unknown {
+        color: #e0404b;
+        font-weight: 600;
+      }
+      #ostTableWrap .ost-off {
+        color: #e6a23c;
+      }
+      #ostTableWrap .ost-nocode {
+        color: var(--vscode-descriptionForeground);
+      }
+      #ostTableWrap .ost-multi {
+        color: #e6a23c;
+        font-size: 11px;
+        margin-left: 4px;
+        white-space: nowrap;
+      }
+      #ostTableWrap tfoot td {
+        font-weight: 600;
+        background: var(--vscode-editor-background);
+      }
       .data-table th {
         position: sticky;
         top: 0;
@@ -1488,27 +1591,6 @@
         color: #ffd34d;
         background: rgba(0, 0, 0, 0.65);
       }
-      .live-star-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        border: 1px solid var(--vscode-panel-border);
-        border-radius: 4px;
-        padding: 3px 8px;
-        margin: 3px;
-        font-size: 12px;
-        background: var(--vscode-sideBar-background);
-        cursor: pointer;
-      }
-      .live-star-chip:hover {
-        border-color: #23a884;
-      }
-      .live-star-chip [data-ls-act='rm'] {
-        cursor: pointer;
-      }
-      .live-star-chip .code {
-        font-weight: 700;
-      }
       .toolbar-fill {
         flex: 1;
       }
@@ -1986,6 +2068,7 @@
       <div class="mini-tab-bar">
         <div class="mini-tab active" data-stab="salesDaily">∑ 每日录入·台账</div>
         <div class="mini-tab" data-stab="salesOther">📊 导出·分析</div>
+        <div class="mini-tab" data-stab="salesOrderStat">📋 订单统计</div>
       </div>
 
       <div class="mini-panel show" id="salesDailyPanel">
@@ -2099,6 +2182,35 @@ L032,1"></textarea>
           <div id="trendChart" style="margin-top: 10px"></div>
         </div>
       </div>
+
+      <!-- ===== 每日销售 · 订单统计（2026-11-18）=====
+           直播后把平台导出的订单 Excel 拖进来，拆出每个编号卖了几件。
+           口径（与老板逐条聊定，实现在 handlers/orderstat.ts 顶部注释）：
+           编码列分号拆 / 名称末段提编号 / 数量加权 / 无编号整名亮出 / 库里没有标红。
+           ⚠️ 纯统计 + 导出，**不写今日销售**（他明确说暂时不用）。 -->
+      <div class="mini-panel" id="salesOrderStatPanel">
+        <div class="panel">
+          <h4 style="margin: 0 0 8px 0">📋 订单品项统计
+            <span class="muted">平台订单导出表 → 名称列末段提编号、数量列加权</span>
+          </h4>
+          <div class="rows">
+            <button id="ostPickBtn" class="btn-teal">📂 选订单文件</button>
+            <div class="field">
+              <label>名称列(X)</label>
+              <select id="ostNameCol" title="编号从这列「最后一个 - 的末段」提（-(A842) 取括号、-A638克罗 取开头）；无编号行把这列整段亮出来"><option value="">（未选）</option></select>
+            </div>
+            <div class="field">
+              <label>数量列(Y)</label>
+              <select id="ostQtyCol" title="按这列加权件数；选（无）则每行记 1 件"><option value="">（无 = 每行记 1 件）</option></select>
+            </div>
+            <button id="ostRunBtn" disabled title="按名称列(X)、数量列(Y)跑统计">开始统计</button>
+            <button id="ostExportBtn" disabled title="把当前表格（含排序顺序）导出成 Excel">📤 导出 Excel</button>
+          </div>
+          <div class="muted" id="ostHint" style="margin-top: 6px">选一份订单导出表（xlsx / xls / csv），名称列(X)与数量列(Y)会自动猜、都能手动换。</div>
+          <div class="ost-toggles" id="ostColToggles" style="margin-top: 10px; display: none"></div>
+          <div class="table-wrap" id="ostTableWrap" style="display: none; margin-top: 10px; max-height: calc(100vh - 300px); min-height: 300px"></div>
+        </div>
+      </div>
     </div>
 
     <div id="tabMonthly" class="sub-panel">
@@ -2171,13 +2283,6 @@ L032,1"></textarea>
     </div>
 
     <div id="tabLive" class="sub-panel">
-      <details class="panel" id="liveStarPanel">
-        <summary class="panel-summary">画册星标选品</summary>
-        <p class="muted" style="margin: 0 0 10px 0">
-          在下方「商品管理 → 画册」点卡片右上 ⭐ 把商品加入备选；<b>点一个商品会按全局编号填进下一个空格</b>（点「🗑」移除）；也可在格子里直接手填编号（自动补零、可校验）。
-        </p>
-        <div id="liveStarWrap"></div>
-      </details>
       <div class="panel">
         <h4 style="margin: 0 0 8px 0">九宫格排品</h4>
         <div class="toolbar">
@@ -2256,6 +2361,11 @@ L032,1"></textarea>
               <input id="setSalesDeductStock" type="checkbox" />
               <span class="muted">登记销售时自动扣减库存。关闭后销售只记账、不动库存，库存由「补货入库」「清点库存」维护（适合现实环境复杂、偶尔才盘点的情况）。</span>
             </label>
+          </div>
+          <label>当前编号段</label>
+          <div class="rows" style="width: 100%">
+            <select id="setCodePrefix" style="width: 120px"></select>
+            <span class="muted">选完当场弹确认框，点「切换」才生效，不用另存。裸数字（如 356）按这段归一：当前段 B 时 356 = B356；带字母（如 A356）永远精确。T 是套装专用段不能选。商品过 999 开新批次时来这里切一次，所有端（面板/手机/点单）当场跟上。</span>
           </div>
           <label>列表行高</label>
           <div class="rows" style="width: 100%">

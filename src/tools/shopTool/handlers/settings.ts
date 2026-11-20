@@ -11,9 +11,54 @@ import { Handler, HandlerCtx } from "./types.js";
 export function settingsHandlers(h: HandlerCtx): Record<string, Handler> {
   const { db, log } = h;
 
+  // ⭐ 当前编号段切换（2026-11-19 换段机制）：确认框摆在**后端** —— VS Code 原生模态、
+  //    九宫格「确认生成」同一套 chooseAction。老板拍板「谁忘记点保存怎么办」：
+  //    下拉一选就弹确认，点了「切换」才落库；取消/关框把下拉弹回原值，
+  //    「选了忘保存」这种悬空状态从根上不存在。网页版没有触发入口，不受影响。
+  async function confirmThenSetPrefix(raw: unknown): Promise<void> {
+    const v = String(raw ?? "").trim().toUpperCase();
+    if (!/^[A-Z]$/.test(v) || v === "T") {
+      log(`❌编号段只能是单个字母，且 T 是套装专用段不能用（收到「${v}」），本次未保存`);
+      return;
+    }
+    const cur = String(h.getSetting("active_code_prefix") || "A").trim().toUpperCase();
+    if (v === cur) {
+      log(`⚙️当前编号段本来就是 ${v} 段，没动`);
+      return;
+    }
+    const pick = await h.ctx.chooseAction(
+      `切换当前编号段为 ${v}？`,
+      `切换后裸数字（如 356）都归到 ${v} 段：新建商品自动从 ${v}001 起编、手机点单/排品输 356 也落 ${v} 段。` +
+        `带字母的编号（如 A356）永远精确不受影响。切错随时可改回来。`,
+      [`切换到 ${v} 段`, "算了"],
+    );
+    if (pick !== `切换到 ${v} 段`) {
+      log(`↩️编号段切换已取消（仍是 ${cur} 段）`);
+      // 把下拉弹回真值（前端只在 settingsLoaded/localPrefsLoaded 里同步这个值）
+      h.post({ type: "settingsLoaded", settings: { active_code_prefix: cur } });
+      return;
+    }
+    await h.setSetting("active_code_prefix", v);
+    log(`⚙️当前编号段已切到 ${v}：以后裸数字（如 356）都归到 ${v} 段；带字母的编号不受影响`);
+    h.loadAll();
+  }
+
+
   return {
+    async setActiveCodePrefix(msg) {
+      await confirmThenSetPrefix(msg && msg.value);
+    },
+
     async saveSettings(msg) {
       const key = String(msg.key ?? "");
+      // 当前编号段（2026-11-19 换段机制）：裸数字（如 356）归到哪一段。
+      // ⭐ 单独收口：只能一个字母、T 是套装专用段不能用 —— 切错段新商品/点单全编错，这里必须拦死。
+      // 切段是一年一两次的大动作，保存后整库重载，所有端（面板/手机/客户页）下一次读取就跟上。
+      if (key === "active_code_prefix") {
+        // 兼容旧路径：没有「直接保存」这种事，一律过确认框（2026-11-19 老板拍板）
+        await confirmThenSetPrefix(msg.value);
+        return;
+      }
       // image_dir 不在表里：它存在本机 VS Code 设置里，这里收到也一律拒掉——
       // 收下就等于把它写回共享库，正是多人互相覆盖的根源。
       // 同样拒掉的还有 17 个个人偏好键：它们由 setSetting 自动分流到 globalState，

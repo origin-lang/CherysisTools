@@ -1046,7 +1046,7 @@
     if (!Number.isInteger(n) || n < 0 || n > 9999) {
       return null;
     }
-    return { p: (m[1] || "A").toUpperCase(), n: n };
+    return { p: (m[1] || "A").toUpperCase(), n: n }; // 排序/区间比对用，与电脑端 parseCodeTok 逐字一致（parity 钉着）
   }
 
   /** 解析编号表达式 → { terms, bad, msg }：逗号分段取并集；含 ~ 走区间，带字母单值走精确，其余走子串。 */
@@ -2651,6 +2651,7 @@
     $("ruleTable").innerHTML = rows || '<div class="muted small">（还没有等级规则：去电脑版「规则与设置」里加）</div>';
     $("settingTable").innerHTML = kvRows([
       ["库存预警阈值", state.settings.stock_alert === undefined ? "—" : state.settings.stock_alert],
+      ["当前编号段", activePrefix() + " 段（裸数字归这段，电脑版可切）"],
       ["商品总数", state.products.length],
     ]);
     fetch("/api/ping" + (token ? "?token=" + encodeURIComponent(token) : ""))
@@ -3936,7 +3937,7 @@
     // 编号：先本地规范 + 查重再发。后端还会再查一遍（并把图片文件夹一起改名），
     // 但「格式不对 / 撞号」在这格就说得清，不用等一趟往返；当场把 7 显示成 A007。
     if (key === "code") {
-      var canon = canonicalCode(raw);
+      var canon = canonicalCode(raw, activePrefix());
       if (!canon) {
         toast("编号格式不对（1 个字母 + 数字，最多 4 位，如 A001 / L007）", true);
         el.value = String(cur || "");
@@ -4160,7 +4161,7 @@
     var raw = String($("nCode").value || "").trim().toUpperCase();
     var m = /^([A-Z])(\d{1,4})$/.exec(raw);
     if (!prefix) {
-      prefix = m ? m[1] : "A";
+      prefix = m ? m[1] : activePrefix();
     }
     var used = {};
     state.products.forEach(function (p) {
@@ -4177,11 +4178,20 @@
   }
 
   /**
-   * 编号规范：与后端 pricing.ts 的 canonicalCode 同一口径 ——
-   * 1 个字母前缀 + 数字补零到 3 位（1~9999），纯数字按 A 段；只 trim，不剥内部分隔符。
-   * 例：L7→L007、a7→A007、1044→A1044；A-001 / L 7 一律不合法（返回 null）。
+   * 当前编号段（2026-11-19 换段机制）：settings 表 active_code_prefix，settingsLoaded 广播进来。
+   * 裸数字（如 356）归这段；带字母的输入永远精确。没读到/不合法退回 A。独立功能文件走 Cherysis 缝拿它。
    */
-  function canonicalCode(raw) {
+  function activePrefix() {
+    var p = String((state.settings && state.settings.active_code_prefix) || "").trim().toUpperCase();
+    return /^[A-Z]$/.test(p) && p !== "T" ? p : "A";
+  }
+
+  /**
+   * 编号规范：与后端 pricing.ts 的 canonicalCode 同一口径 ——
+   * 1 个字母前缀 + 数字补零到 3 位（1~9999），裸数字跟「当前编号段」；只 trim，不剥内部分隔符。
+   * 例：L7→L007、a7→A007、356→B356（当前段 B 时）；A-001 / L 7 一律不合法（返回 null）。
+   */
+  function canonicalCode(raw, def) {
     var s = String(raw === undefined || raw === null ? "" : raw).trim();
     var m = /^([A-Za-z])(\d{1,4})$/.exec(s);
     var prefix = "A";
@@ -4194,6 +4204,8 @@
       if (!m) {
         return null;
       }
+      var d = String(def === undefined || def === null ? "" : def).trim().toUpperCase();
+      prefix = /^[A-Z]$/.test(d) && d !== "T" ? d : "A";
       digits = m[1];
     }
     var n = Number(digits);
@@ -4350,7 +4362,7 @@
     if (!raw) {
       return;
     }
-    var c = canonicalCode(raw);
+    var c = canonicalCode(raw, activePrefix());
     if (!c) {
       setNewHint("「" + raw + "」编号格式不对");
       return;
@@ -4483,7 +4495,7 @@
   }
 
   function ncpSave() {
-    var code = canonicalCode(String($("ncpCode").value || "").trim());
+    var code = canonicalCode(String($("ncpCode").value || "").trim(), activePrefix());
     var name = String($("ncpName").value || "").trim();
     if (!code) {
       setNcpHint("编号格式不对");
@@ -4607,15 +4619,17 @@
      */
     var codeEl = $("nCode");
     if (codeEl) {
+      var ap = activePrefix();
       var cur = String(codeEl.value || "").trim().toUpperCase();
       var curIsT = /^T/.test(cur);
-      if (cur && (isSet ? !curIsT : curIsT || !/^A/.test(cur))) {
+      // 普通商品的口径从「死守 A 段」改成「跟当前编号段」（2026-11-19 换段机制）
+      if (cur && (isSet ? !curIsT : curIsT || cur.slice(0, 1) !== ap)) {
         codeEl.value = "";
       }
       // ⚠️ placeholder 必须跟着类型走（2026-10-26 老板："编号的 placeholder 是 A001，
       // 套装那边不应该显示 T 开头吗，会容易误导"）。写死成 A001 时，人把编号删空
       // 看到的就是"这里应该填 A 开头"，跟套装页自相矛盾。跟 nSale 的 placeholder 同一套做法。
-      codeEl.placeholder = isSet ? "T001" : "A001";
+      codeEl.placeholder = isSet ? "T001" : ap + "001";
     }
     if (isSet) {
       $("ruleHint").textContent = "";
@@ -4651,7 +4665,8 @@
   function enterNewScreen(isSet) {
     closeKindSheet();
     applyNewKind(isSet ? 1 : 0);
-    nextFreeCode(isSet ? "T" : "A");
+    // 普通商品跟「当前编号段」走（2026-11-19 换段机制）；套装死守 T 段
+    nextFreeCode(isSet ? "T" : activePrefix());
     checkNewCode();
     show("screen-new");
   }
@@ -5945,7 +5960,7 @@
       t.style.display = "block"; // 见 ncpClearImg：display 得显式管
     });
     $("ncpCode").onblur = function () {
-      var c = canonicalCode(String($("ncpCode").value || "").trim());
+      var c = canonicalCode(String($("ncpCode").value || "").trim(), activePrefix());
       if (c && findCodeOwner(c)) {
         setNcpHint(c + " 库里已经有了，换个编号");
       }
@@ -6067,6 +6082,8 @@
      * 「有改动」小红点点亮。独立功能（直播排品）自己也改数据，改完同样得亮
      * —— 否则「设置」格上那一点永远只有列表页会点，看着像只有商品会变。
      */
+    /** 当前编号段（裸数字归这段）；live.js/purchase.js 现场输入要用 */
+    activePrefix: activePrefix,
     markStale: markStale,
     /**
      * 离开输入框后，把被按住的那次「别人改过 → 自动刷新」补上。

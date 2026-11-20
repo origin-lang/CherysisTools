@@ -143,7 +143,7 @@
       if (!el) {
         return;
       }
-      const code = canonicalCode($("quickCode").value);
+      const code = canonicalCode($("quickCode").value, activeCodePrefix());
       const date = $("salesDate").value;
       if (!code || !date || state.salesDate !== date) {
         el.textContent = "";

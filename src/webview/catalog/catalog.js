@@ -368,6 +368,35 @@
     }
   }
 
+  /**
+   * 排品「最近更新日期」常驻显示（2026-11-19，老板定的：今天也显示）——
+   * 今天 → 「今天排的单」（灰调），非今天 → 「这是 M月D日 排的单」（琥珀提醒）。
+   * 没排过/时间戳无效才藏。只比日期不比时刻（老板：不用时间点）。
+   */
+  function paintStamp(iso) {
+    var el = $("liveStamp");
+    if (!el) {
+      return;
+    }
+    var s = String(iso || "");
+    var d = new Date(s);
+    var label = "";
+    var today = false;
+    if (s && !isNaN(d.getTime())) {
+      var now = new Date();
+      today =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      label = today
+        ? "今天排的单"
+        : "这是 " + (d.getMonth() + 1) + "月" + d.getDate() + "日 排的单";
+    }
+    el.textContent = label;
+    el.classList.toggle("today", today);
+    el.hidden = !label;
+  }
+
   function loadPlan() {
     fetch("/api/liveplan", { cache: "no-store" })
       .then(function (r) {
@@ -378,6 +407,7 @@
           throw new Error((j && j.error) || "读取失败");
         }
         state.plan.groups = j.groups || [];
+        paintStamp(j.planUpdated);
         state.plan.loaded = true;
         renderLiveGroups();
         liveFilter();

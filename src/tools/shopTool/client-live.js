@@ -96,28 +96,6 @@
       ].sort((a, b) => a - b);
     }
 
-    function renderLiveStars() {
-      const wrap = $("liveStarWrap");
-      if (!wrap) {
-        return;
-      }
-      const codes = state.liveStars ? [...state.liveStars].sort() : [];
-      if (codes.length === 0) {
-        wrap.innerHTML = `<p class="muted">（还没选商品：去「商品管理 → 画册」点卡片 ⭐）</p>`;
-        return;
-      }
-      wrap.innerHTML = codes
-        .map((c) => {
-          const p = stateProduct(c);
-          return `<span class="live-star-chip" data-ls-act="fill" data-code="${esc(c)}" title="点击填入下一个空格">
-            <span class="code">${esc(c)}</span>
-            <span>${p ? esc(p.name) : "（已删除）"}</span>
-            <button class="mini-btn btn-danger" data-ls-act="rm" data-code="${esc(c)}" title="移出备选">🗑</button>
-          </span>`;
-        })
-        .join("");
-    }
-
     function renderLiveGrid() {
       const area = $("liveGridArea");
       const label = $("liveOutLabel");
@@ -149,7 +127,7 @@
         (a, b) => a - b,
       );
       if (groupNos.length === 0) {
-        area.innerHTML = `<p class="muted">（空：点「＋ 加一组」开始，或从上方备选里填格子）</p>`;
+        area.innerHTML = `<p class="muted">（空：点「＋ 加一组」开始，或直接在格子里填编号）</p>`;
         applyLiveGridBusy();
         return;
       }
@@ -228,7 +206,8 @@
         // 认为这个格子输完了。
         const commitCell = () => {
           const raw = inp.value.trim();
-          const code = raw ? canonicalCode(raw) : "";
+          // 裸数字跟「当前编号段」走（2026-11-19 换段机制）：当前段 B 时输 356 = B356
+          const code = raw ? canonicalCode(raw, activeCodePrefix()) : "";
           let err = false;
           if (raw && !code) {
             err = true;
@@ -265,7 +244,7 @@
         let idleTimer = null;
         inp.oninput = () => {
           const raw = inp.value.trim();
-          const code = raw ? canonicalCode(raw) : "";
+          const code = raw ? canonicalCode(raw, activeCodePrefix()) : "";
           const p = code ? stateProduct(code) : null;
           inp.classList.toggle("ok", !!p);
           // 没输完不急着标红（刚敲个 3 就红太吵），等落地那一刻再判
@@ -523,34 +502,6 @@
       return g;
     }
 
-    function findNextEmptySlot() {
-      const occupied = new Set();
-      let maxG = 0;
-      for (const r of state.livePlan) {
-        occupied.add(`${r.group_no}-${r.slot_no}`);
-        if (r.group_no > maxG) {
-          maxG = r.group_no;
-        }
-      }
-      for (let g = 1; g <= maxG + 1; g++) {
-        for (let s = 1; s <= 9; s++) {
-          if (!occupied.has(`${g}-${s}`)) {
-            return { group_no: g, slot_no: s };
-          }
-        }
-      }
-      return { group_no: maxG + 1, slot_no: 1 };
-    }
-
-    function fillNextEmptySlot(code) {
-      const slot = findNextEmptySlot();
-      upsertLiveSlot(slot.group_no, slot.slot_no, code);
-      scheduleLivePlanSave();
-      renderLiveGrid();
-      const num = (slot.group_no - 1) * 9 + slot.slot_no;
-      toast(`${code} → ${num}号`);
-    }
-
     function generateGroup(groupNo) {
       const filled = state.livePlan.filter(
         (r) => r.group_no === groupNo && r.code && stateProduct(r.code),
@@ -605,8 +556,8 @@
           )
           .map((t) => t.trim())
           .filter(Boolean)
-          // 纯数字（如 332）自动规范成真实编号 A332；无法规范的原样保留以便标「不合法」
-          .map((t) => canonicalCode(t) ?? t);
+          // 纯数字（如 332）跟「当前编号段」归一（2026-11-19 换段机制）；无法规范的原样保留
+          .map((t) => canonicalCode(t, activeCodePrefix()) ?? t);
       };
       const curSep = () => {
         const r = [...mask.querySelectorAll('input[name="liSep"]')].find(
@@ -792,24 +743,6 @@
           copyText(text, "清单已复制 ✅");
         };
       }
-      const wrap = $("liveStarWrap");
-      if (wrap) {
-        wrap.addEventListener("click", (e) => {
-          const rmBtn = e.target.closest("[data-ls-act='rm']");
-          if (rmBtn) {
-            const c = rmBtn.dataset.code;
-            const set = new Set(state.liveStars || []);
-            set.delete(c);
-            state.liveStars = set;
-            post({ type: "setLiveStars", codes: [...set] });
-            return;
-          }
-          const chip = e.target.closest("[data-ls-act='fill']");
-          if (chip) {
-            fillNextEmptySlot(chip.dataset.code);
-          }
-        });
-      }
       const area = $("liveGridArea");
       if (area) {
         area.addEventListener("click", (e) => {
@@ -829,7 +762,6 @@
     }
 
     function renderLive() {
-      renderLiveStars();
       renderLiveGrid();
     }
 

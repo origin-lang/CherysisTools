@@ -63,8 +63,6 @@
   var state = {
     view: "plan", // plan = 排品表（live.js 的地盘） / order = 点单排款（本文件的地盘）
     orders: [], // [{code, seq, done, created_at}]（seq 先填先排）
-    clearArmed: false, // 清空按钮的「再点一次」状态
-    clearTimer: null,
   };
 
   /** 按编号找单子里那一笔 */
@@ -90,6 +88,9 @@
     var sub = document.querySelector("#screen-live .lv-sub");
     var addbar = document.querySelector("#screen-live .lv-addbar");
     var orderView = $("loView");
+    // ⚙ 现在两个视图都常驻（老板 2026-11-17 晚定的）：
+    //   排品表那边 = live.js 装的「生成设置」弹层；点单这边 = 清空所有点单（见 bind 里的分发）。
+    //   之前点单视图把它藏起来的做法撤了（老板：点单也要有个设置按钮，别把清空放列表尾巴）。
     if (groups) {
       groups.hidden = !plan;
     }
@@ -113,9 +114,9 @@
     if (segOrder) {
       segOrder.classList.toggle("on", !plan);
     }
-    // 切到点单这边才画列表（在排品那边收到的广播只记数据不画，见 applyOrders）
+    // 「再点一次确认」的口径撤了（2026-11-17 晚老板：「都已经点到这边按钮，还叫我点两下」）——
+    // 改成跟排品表「清空所有格子」同款：点一下弹一次确认框，确认才清。
     if (!plan) {
-      disarmClear();
       renderOrders();
     }
   }
@@ -217,16 +218,12 @@
   /** 计数行：共 M 款 · 待讲 N；一张都没有时给一句空态话（不留一片白） */
   function paintMeta() {
     var el = $("loMeta");
-    var b = $("loClearBtn");
     if (!el) {
       return;
     }
     var n = state.orders.length;
     if (!n) {
       el.textContent = "还没有点单，输个编号加进去";
-      if (b && !state.clearArmed) {
-        b.hidden = true;
-      }
       return;
     }
     var todo = 0;
@@ -236,19 +233,46 @@
       }
     }
     el.textContent = "共 " + n + " 款 · 待讲 " + todo;
-    // 有单子才露「清空点单」（没单子时它没有意义）；正在等第二下确认时不抢状态
-    if (b && !state.clearArmed) {
-      b.hidden = false;
-    }
   }
 
   /** liveState 广播进来（orders 搭车）。在排品那边只记数据，切过来才画 */
   function applyOrders(m) {
     state.orders = Array.isArray(m && m.orders) ? m.orders : [];
+    paintStale(m && m.planUpdated);
     if (state.view !== "order") {
       return;
     }
     renderOrders();
+  }
+
+  /**
+   * 排品「最近更新日期」**常驻显示**（2026-11-19 改：老板「排品日期是今天也可以显示」）——
+   * 有时间戳就挂一行，客户任何时候都知道这单是新是旧：今天 → 「今天排的单」（灰调），
+   * 非今天 → 「这是 M月D日 排的单」（琥珀，沿用旧提醒色）。没排过/时间戳无效才藏。
+   * 后端在 settings 表盖 livePlanUpdated（ISO），搭 liveState 进来；这里只比**日期**（老板：不用时间点）。
+   */
+  function paintStale(iso) {
+    var el = $("liveStale");
+    if (!el) {
+      return;
+    }
+    var s = String(iso || "");
+    var d = new Date(s);
+    var label = "";
+    var today = false;
+    if (s && !isNaN(d.getTime())) {
+      var now = new Date();
+      today =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      label = today
+        ? "今天排的单"
+        : "这是 " + (d.getMonth() + 1) + "月" + d.getDate() + "日 排的单";
+    }
+    el.textContent = label;
+    el.classList.toggle("today", today);
+    el.hidden = !label;
   }
 
   // ---------- 加 ----------
@@ -291,35 +315,21 @@
     }
   }
 
-  // ---------- 清空（要点两次） ----------
-  function disarmClear() {
-    state.clearArmed = false;
-    if (state.clearTimer) {
-      clearTimeout(state.clearTimer);
-      state.clearTimer = null;
-    }
-    var b = $("loClearBtn");
+  // ---------- 设置子页面（⚙ 点单视图开的那个；2026-11-17 老板：要像排品表那样弹子页面，
+  //             清空由他自己点，以后还可能加功能）----------
+  function openCfg() {
+    var b = $("loCfg");
     if (b) {
-      b.classList.remove("armed");
-      b.textContent = "清空点单";
-      // 没单子时连入口都不该在（清空后广播回来也会再走一遍 paintMeta）
-      b.hidden = state.orders.length === 0;
+      b.hidden = false;
     }
   }
 
-  function armClear() {
-    state.clearArmed = true;
-    var b = $("loClearBtn");
+  /** 关弹层：「好了」按钮撤了（老板：好奇怪），点弹层外面灰蒙层就关 */
+  function closeCfg() {
+    var b = $("loCfg");
     if (b) {
-      b.hidden = false;
-      b.classList.add("armed");
-      b.textContent = "再点一次，确认清空";
+      b.hidden = true;
     }
-    // 3 秒不点第二下就自己撤（别让"确认"一直红着等人）
-    if (state.clearTimer) {
-      clearTimeout(state.clearTimer);
-    }
-    state.clearTimer = setTimeout(disarmClear, 3000);
   }
 
   // ---------- 接线 ----------
@@ -375,17 +385,48 @@
       });
     }
 
-    var clearBtn = $("loClearBtn");
-    if (clearBtn) {
-      clearBtn.onclick = function () {
-        if (!state.clearArmed) {
-          armClear();
+    // ---- 顶栏 ⚙ 按视图分发（2026-11-17 老板定的）----
+    // live.js 在自己 bind 时给 ⚙ 装了「生成设置」弹层（脚本排在前面，先绑）。
+    // 这里把那个处理器存下来，换成：点单视图 = 开设置子页面（里面他自己点清空）；
+    // 排品表 = 照旧弹原来的设置。
+    var cfgBtn = $("liveCfgBtn");
+    if (cfgBtn) {
+      var planCfg = cfgBtn.onclick; // live.js 装的原处理器（排品表的「编号怎么标」弹层）
+      cfgBtn.onclick = function () {
+        if (state.view === "order") {
+          openCfg();
           return;
         }
-        disarmClear();
+        if (planCfg) {
+          planCfg.call(cfgBtn);
+        }
+      };
+    }
+
+    // 设置子页面：清空 = 点一下弹**一次确认框**（跟排品表「清空所有格子」同款，
+    // 老板 11-17 晚：「都已经点到这边按钮，还叫我点两下，没有必要」）；
+    // 关闭 = 点弹层外面灰蒙层。
+    var cfgClear = $("loCfgClear");
+    if (cfgClear) {
+      cfgClear.onclick = function () {
+        if (!state.orders.length) {
+          API.toast("点单本来就是空的");
+          return;
+        }
+        if (!window.confirm("清空所有点单？（排品表、商品本身不动）")) {
+          return;
+        }
         API.invoke("clearLiveOrders").catch(function (err) {
           API.toast("没清掉：" + ((err && err.message) || err), true);
         });
+      };
+    }
+    var cfgBg = $("loCfg");
+    if (cfgBg) {
+      cfgBg.onclick = function (e) {
+        if (e.target === cfgBg) {
+          closeCfg();
+        }
       };
     }
 

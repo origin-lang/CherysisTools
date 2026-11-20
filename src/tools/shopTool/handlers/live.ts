@@ -3,7 +3,7 @@ import * as path from "path";
 import sharp from "sharp";
 import { Handler, HandlerCtx, runLongTask } from "./types.js";
 import { LivePlanRow, Product } from "../db.js";
-import { canonicalCode } from "../pricing.js";
+import { canonicalCode, sanitizePrefix } from "../pricing.js";
 import { firstImageFile, previewThumbPath } from "../images.js";
 import { renderLiveGrid, renderLiveGridBuffer, renderLiveHtml, renderLiveLongBuffer, renderLiveLongImage, renderStarOverviewBuffer, renderStarOverviewGrid, localStamp, StarLabelOptions, LiveHtmlGroup } from "../liveGrid.js";
 
@@ -276,6 +276,12 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
     return outDir;
   };
 
+  /**
+   * 「当前编号段」（2026-11-19 换段机制）：点单是现场输入，裸数字（如 356）要落到当批上。
+   * 每次现查 settings 表（本机读共享盘也就毫秒级），不缓存 —— 电脑端一切段，这里立刻跟上。
+   */
+  const activePrefix = () => sanitizePrefix(db.getSetting("activeCodePrefix"));
+
   return {
     toggleLiveStar(msg) {
       const code = canonicalCode(String(msg.code ?? ""));
@@ -354,7 +360,7 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
 
     addLiveOrder(msg) {
       const raw = String(msg.code ?? "");
-      const code = canonicalCode(raw);
+      const code = canonicalCode(raw, activePrefix());
       if (!code) {
         h.post(
           { type: "liveOrderResult", ok: false, code: raw.trim(), reason: "badcode" },
@@ -417,7 +423,7 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
         if (!txt) {
           continue;
         }
-        const code = canonicalCode(txt);
+        const code = canonicalCode(txt, activePrefix());
         if (!code) {
           bad.push(txt);
           continue;

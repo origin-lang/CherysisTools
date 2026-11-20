@@ -713,6 +713,36 @@ let wiringCases = 0;
     "「一键同步」之后必须让正在跑的服务重读配置（只写盘的话网页版那边还是旧路径，非要重启才变）",
   );
   wiringCases++;
+  // 2026-11-17「重启外网隧道」：quick tunnel 会被 Cloudflare 那头**悄悄回收** ——
+  // 进程还活着、链接已经死了（日志刷 Unauthorized: Tunnel not found），看门人只判进程活没活，
+  // 永远发现不了；重启服务也没用（会按 meta 接管同一条死隧道）。
+  // 面板那颗按钮 → POST /api/tunnel-restart → tunnel.restart()。
+  ok(
+    /p === "\/api\/tunnel-restart"/.test(serverIndexSrc) &&
+      /restartTunnel\(st\.port, st\.cfg\?\.token \|\| ""\)/.test(wsIndexSrc),
+    "面板「重启隧道」必须真能到服务端（不然客户打不开链接时只能去开任务管理器）",
+  );
+  wiringCases++;
+  const tunRestartRoute = /if \(p === "\/api\/tunnel-restart"\) \{[\s\S]*?\n      \}/.exec(serverIndexSrc);
+  ok(
+    tunRestartRoute && /isFromTunnel\(req\)/.test(tunRestartRoute[0]),
+    "/api/tunnel-restart 必须只给本机：能杀进程的口子绝不能从隧道打开",
+  );
+  wiringCases++;
+  // restart 必须走 killAll（杀进程 + 删 meta/日志）：只杀进程的话下次启动会照 meta
+  // 「接管」那条死隧道 —— 那正是"重启服务也没用"的病根。也绝不能置 disposed（那是关外网）。
+  const restartNowFn = /const restartNow = \(\): void => \{[\s\S]*?\n  \};/.exec(tunnelSrc);
+  ok(
+    !!restartNowFn && /killAll\(\)/.test(restartNowFn[0]) && !/disposed = true/.test(restartNowFn[0]),
+    "tunnel.restart() 必须 killAll() 换一条新隧道，且不许置 disposed（那只该在 stopAll 里）",
+  );
+  wiringCases++;
+  const restartPts = (tunnelSrc.match(/restart: restartNow/g) || []).length;
+  ok(
+    restartPts === 4,
+    `TunnelHandle 的 restart 只接在 ${restartPts}/4 个返回点上（漏一个就是 undefined，点按钮当场抛错）`,
+  );
+  wiringCases++;
   // 手机设置页那两行地址（2026-10-17）。外网地址必须现取，绝不能写死 —— 隧道重起就换了。
   const mobileAppSrc = fs.readFileSync(path.join(root, "src", "webview", "mobile", "app.js"), "utf8");
   const mobileAppNoC = noComments(mobileAppSrc);
@@ -1452,7 +1482,7 @@ let gateCases = 0;
     }
     // 空格连输多个编号（2026-11-16 下午）：「351 353  354」→ 一批一次事务、一次广播
     ck(
-      /addLiveOrders\(msg\)\s*\{[\s\S]{0,1600}?canonicalCode\(txt\)/.test(strip(liveSrc2)),
+      /addLiveOrders\(msg\)\s*\{[\s\S]{0,1600}?canonicalCode\(txt, activePrefix\(\)\)/.test(strip(liveSrc2)),
       "addLiveOrders 要逐条归一 + 逐条查商品（空格连输多个编号）",
     );
     ck(
@@ -1539,6 +1569,196 @@ let gateCases = 0;
   global.__liveCases = liveCases.n;
 }
 
+// ------------------------------------------------ 每日销售 · 订单统计（parseOrderStat）
+// 守的是 2026-11-18 跟老板逐条聊定的口径：**只看名称列(X)+数量列(Y)**（编码列砍了——
+// 编码列里的编号名称末段全提得到）、名称按分号拆段、末段提编号
+// （-(A842) 取括号 / -A638克罗 取开头）、号段区间 (A800-A899) 绝不能误抓、
+// 数量加权、无编号行**订单原文**整段亮出。解析错了整张表全错，而且错得很安静
+// （数字都像对的），用例全部取自老板发来的真实订单行。
+let ostCases = 0;
+{
+  const {
+    codeFromNameTail,
+    guessOrderColumns,
+    parseOrderStat,
+  } = require(path.join(root, "out", "tools", "shopTool", "handlers", "orderstat.js"));
+
+  // 名称末段三种形态
+  ostCases++;
+  ok(
+    codeFromNameTail(
+      "铜合金锆石手链  (A800-A899)咖啡金色锆石款项链手链-A842巧克力灰棕戴妃项链-(A842)",
+    ) === "A842",
+    "带括号规格 -(A842) 应取括号里的编号",
+  );
+  ostCases++;
+  ok(
+    codeFromNameTail(
+      "铜合金锆石手链  (A600-A699)咖啡金色锆石款项链手链项链-A638克罗锆石戒指",
+    ) === "A638",
+    "末段以编号开头 -A638克罗 应取开头编号",
+  );
+  ostCases++;
+  ok(
+    codeFromNameTail(
+      "铜合金锆石手链  (A001-A099)咖啡金色锆石款项链手链项链-A023(绿色雏菊戒指) ",
+    ) === "A023",
+    "末段编号后跟括号规格（A023(绿色雏菊戒指)）也要取到",
+  );
+  ostCases++;
+  ok(
+    codeFromNameTail("合金灰色小H戒指-默认") === null,
+    "末段是「默认」应返回 null（无编号行亮出名称原文）",
+  );
+  ostCases++;
+  ok(
+    codeFromNameTail(
+      "铜合金仿珍珠手链 温婉法式仿珍珠摩卡棕色珠珠手串高级感L159-香槟仿珍珠2件套",
+    ) === null,
+    "编号在倒数第二段（L159-规格）按口径归无编号，不强行猜",
+  );
+  ostCases++;
+  ok(codeFromNameTail("合金蕾丝戒指开播见面礼") === null, "没有 - 的名称应返回 null");
+
+  // 猜列（两列口径：名称列(X) + 数量列(Y)）
+  ostCases++;
+  const g = guessOrderColumns(["子订单编号", "选购商品", "商家编码", "商品数量"]);
+  ok(
+    !!g && g.nameCol === "选购商品" && g.qtyCol === "商品数量",
+    `抖音订单表应猜中两列，实际 ${JSON.stringify(g)}`,
+  );
+  ostCases++;
+  ok(guessOrderColumns(["随便"]) === null, "认不出名称列表头应返回 null（让用户手动选列）");
+
+  // 解析：多商品行拆分 + 数量加权 + 无编号聚合（老板真实数据里的三种行）。
+  // ⚠️ 故意保留「商家编码」列在数据里 —— 两列口径下解析必须无视它（名称列单独够用）。
+  ostCases++;
+  const rows = [
+    {
+      子订单编号: "1",
+      选购商品:
+        "铜合金锆石手链  (A800-A899)咖啡金色锆石款项链手链-A806椭圆焦糖锆石鸽子蛋海莉耳夹-(A806)",
+      商家编码: "A806",
+      商品数量: "1",
+    },
+    {
+      子订单编号: "2",
+      选购商品:
+        "…-(A806);铜合金锆石手链 (A200-A299)咖啡金色锆石款手链-A227蕾丝蝴蝶结锆石戒指",
+      商家编码: "A806;-",
+      商品数量: "2",
+    },
+    {
+      子订单编号: "3",
+      选购商品: "…-(A824);…-(A842);…-(A810);…-(A814)",
+      商家编码: "A824;A842;A810;A814",
+      商品数量: "4",
+    },
+    { 子订单编号: "4", 选购商品: "合金灰色小H戒指-默认", 商家编码: "-", 商品数量: "1" },
+    { 子订单编号: "5", 选购商品: "合金灰色小H戒指-默认", 商家编码: "-", 商品数量: "1" },
+    { 子订单编号: "6", 选购商品: "…高级感L159-香槟仿珍珠2件套", 商家编码: "-", 商品数量: "3" },
+  ];
+  const res = parseOrderStat(rows, {
+    nameCol: "选购商品",
+    qtyCol: "商品数量",
+  });
+  const byCode = {};
+  for (const it of res.items) {
+    byCode[it.code || `无:${it.orderName}`] = it.count;
+  }
+  ok(
+    byCode["A806"] === 2,
+    `A806 两单（含多商品行里那件）应合计 2，实际 ${byCode["A806"]}`,
+  );
+  ok(
+    byCode["A824"] === 1 && byCode["A842"] === 1 && byCode["A810"] === 1 && byCode["A814"] === 1,
+    "四件套装行应各计 1",
+  );
+  ok(byCode["A227"] === 1, "多商品行第二段 A227 应计 1");
+  ok(
+    byCode["无:合金灰色小H戒指-默认"] === 2,
+    `无编号按名称原文聚合（两单各 1），实际 ${byCode["无:合金灰色小H戒指-默认"]}`,
+  );
+  ok(
+    res.noCodeCount === 3 && res.noCodeQty === 5,
+    `无编号 3 条 5 件（戒指 2 + L159 那单 3），实际 ${res.noCodeCount}/${res.noCodeQty}`,
+  );
+  ok(res.totalQty === 12, `总件数按数量列加权应 12，实际 ${res.totalQty}`);
+  ok(res.qtyMismatch === 0, "数量列与段数一致时不应报 mismatch");
+  ostCases++;
+  const withName = res.items.find((it) => it.code === "A806");
+  ok(
+    !!withName && withName.orderName.includes("A806椭圆焦糖锆石鸽子蛋海莉耳夹"),
+    "每个品项要带订单名称原文（前端对照列渲染用）",
+  );
+
+  // 数量列与段数不符 → 每段 1 件 + mismatch 计数
+  ostCases++;
+  const bad = parseOrderStat(
+    [
+      { 选购商品: "…-(A824);…-(A842)", 商品数量: "3" },
+    ],
+    { nameCol: "选购商品", qtyCol: "商品数量" },
+  );
+  ok(
+    bad.qtyMismatch === 1 && bad.items.every((it) => it.count === 1),
+    "段数与数量不符时应按每段 1 件并计数 mismatch",
+  );
+
+  // 数量列缺席（界面上选了「无」）→ 每行 1 件并聚合
+  ostCases++;
+  const noqty = parseOrderStat(
+    [
+      { 选购商品: "…手链项链-A678摩卡棕珠珠毛衣链" },
+      { 选购商品: "…手链项链-A678摩卡棕珠珠毛衣链" },
+    ],
+    { nameCol: "选购商品", qtyCol: "" },
+  );
+  ok(
+    noqty.items.length === 1 && noqty.items[0].count === 2,
+    "没有数量列时每行记 1 件并聚合",
+  );
+
+  // 同编号出现两种名称写法（可能打错了）：一行聚合，但原文变体必须全部保留
+  // —— 老板 2026-11-18 追问的场景："1 个编号 2 个不同名称你咋处理的"。
+  ostCases++;
+  const dupFirst =
+    "铜合金锆石手链 (A800-A899)咖啡金色锆石款项链手链-A842巧克力灰棕戴妃项链-(A842)";
+  const dup = parseOrderStat(
+    [
+      {
+        选购商品:
+          "铜合金锆石手链 (A800-A899)咖啡金色锆石款项链手链-A842巧克力灰棕戴妃项链-(A842)",
+        商品数量: "1",
+      },
+      {
+        选购商品:
+          "铜合金锆石手链  (A800-A899)咖啡金色锆石款项链手链-A842巧克力灰棕戴妃项链-(A842)",
+        商品数量: "1",
+      },
+      {
+        选购商品:
+          "铜合金锆石手链 (A800-A899)咖啡金色锆石款项链手链-A842巧克力灰棕戴妃项链-(A842)",
+        商品数量: "1",
+      },
+    ],
+    { nameCol: "选购商品", qtyCol: "商品数量" },
+  );
+  ok(
+    dup.items.length === 1 && dup.items[0].count === 3,
+    "同编号不同写法仍聚合成一行（数量合并）",
+  );
+  ok(
+    dup.items[0].names.length === 2,
+    `两种原文都要保留（去重），实际 ${dup.items[0].names.length} 种`,
+  );
+  ok(
+    dup.items[0].orderName === dupFirst,
+    "orderName 保持第一次出现的原文（渲染列用）",
+  );
+  global.__ostCases = ostCases;
+}
+
 // ---------------------------------------------------------------- 汇总
 if (fails.length > 0) {
   console.error(`❌ check-server-units：${fails.length} 项不通过`);
@@ -1548,12 +1768,13 @@ if (fails.length > 0) {
   process.exit(1);
 }
 const liveCases = global.__liveCases || 0;
+const ostTotal = global.__ostCases || 0;
 console.log(
   `✅ check-server-units：EventHub 14 组 + 请求收集器 ${reqCases} 组 + 串行队列 ${queueCases} 组` +
     ` + 重活队列 ${taskCases} 组 + changed 判定 ${changeCases} 组 + 长活儿入口 ${seamCases} 组` +
     ` + 外网隧道落点 ${tunnelCases} 组 + 外网密码门 ${gateCases} 组 + 直播（成品只读 + 排品读写）${liveCases} 组` +
-    ` + 接线断言 ${wiringCases} 组，` +
-    `共 ${14 + reqCases + queueCases + taskCases + changeCases + seamCases + tunnelCases + gateCases + liveCases + wiringCases} 组用例全通过`,
+    ` + 订单统计 ${ostTotal} 组 + 接线断言 ${wiringCases} 组，` +
+    `共 ${14 + reqCases + queueCases + taskCases + changeCases + seamCases + tunnelCases + gateCases + liveCases + ostTotal + wiringCases} 组用例全通过`,
 );
 })().catch((err) => {
   // 用例本身崩了（不是断言失败）也要非零退出，否则 CI 会把它当通过

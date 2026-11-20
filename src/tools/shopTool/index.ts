@@ -22,6 +22,8 @@ import { purchaseHandlers } from "./handlers/purchase.js";
 // ===== 补货跟踪（客户订单欠货，2026-10-18）=====
 // 想整体去掉：删这行 + 下面 handlers 表带同标记的那一行 + WRITE_ACTIONS 里三条 + handlers/restock.ts
 import { restockHandlers } from "./handlers/restock.js";
+// ===== 每日销售 · 订单统计（读平台订单 Excel 拆列计数，2026-11-18）=====
+import { orderStatHandlers } from "./handlers/orderstat.js";
 
 // 自动备份：每日首次启动自动留档（shop_auto_*），破坏性操作前追加留档（shop_pre_*）；两类各自独立配额剪除，只保留最新 N 份，不无限累积。
 const AUTO_BACKUP_KEEP = 14;
@@ -329,6 +331,8 @@ const SHARED_SETTING_KEYS = new Set([
  * 而且点错了还需要能换回来。
  */
 const WRITE_ACTIONS = new Set([
+  // 切当前编号段（2026-11-19）：写共享 settings 表，只读模式下同拦
+  "setActiveCodePrefix",
   // 商品
   "addProduct",
   "updateProductField",
@@ -487,6 +491,7 @@ export const shopTool: ToolDefinition = {
     "tools/shopTool/client-core.js",
     "tools/shopTool/client-product.js",
     "tools/shopTool/client-sales.js",
+    "tools/shopTool/client-orderstat.js",
     "tools/shopTool/client-report.js",
     "tools/shopTool/client-live.js",
     "tools/shopTool/client-main.js",
@@ -760,6 +765,9 @@ export const shopTool: ToolDefinition = {
         // 点单排款（2026-11-16）搭在 liveState 里一起广播：点单表很小（一晚的量级），
         // 不值得单开一条消息类型；手机端 liveorder.js 也监听 liveState。
         orders: state.current.listLiveOrders(),
+        // 排品最近更新时间（2026-11-17，settings 表里盖的）：前端不是今天的就提醒
+        // 「这是 M月D日 排的单」，免得客户把昨天排的当成今天在讲。
+        planUpdated: state.current.getSetting("livePlanUpdated"),
         outDir: getSetting("live_out_dir"),
       });
     };
@@ -859,6 +867,8 @@ export const shopTool: ToolDefinition = {
           name_template: setting("name_template"),
           stock_alert: stockAlert(),
           sales_deduct_stock: setting("sales_deduct_stock") || "1",
+          // 当前编号段（2026-11-19 换段机制）：裸数字（如 356）归到哪一段；空退 A
+          active_code_prefix: setting("active_code_prefix") || "A",
           // —— 本机偏好：globalState，各人各设，不写共享盘 ——
           row_height: pref("row_height", "8"),
           font_size: pref("font_size", "13"),
@@ -993,6 +1003,8 @@ export const shopTool: ToolDefinition = {
       // ===== 补货跟踪（客户订单欠货，2026-10-18）===== 消息全在 handlers/restock.ts 里
       // ⚠️ 跟上面的进货单是**两回事**：进货单是"我要去进多少货"，这里是"哪个客户的单还欠着什么"
       ...restockHandlers(h),
+      // ===== 每日销售 · 订单统计（读平台订单 Excel 拆列计数，2026-11-18）===== 纯读不写库
+      ...orderStatHandlers(h),
 
       // ===== 撤销 / 重做 =====
       async undoRequest() {

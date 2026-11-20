@@ -58,6 +58,16 @@ export interface TunnelOpts {
 
 export interface TunnelHandle {
   status(): TunnelStatus;
+  /**
+   * 手动重启：把现在这条隧道**扔掉**，立刻起一条新的（地址必换）。
+   *
+   * 用武之地不是"日常操作"，而是**救"活着的死隧道"**：Cloudflare 那头会在不通知任何人的
+   * 情况下把 quick tunnel 回收掉 —— 本机看 cloudflared.exe 明明还在跑，日志里却一直刷
+   * `Unauthorized: Tunnel not found`，链接早就死了。看门人只判"进程活着没"，这种状态它
+   * 永远发现不了，重启服务也没用（重启会按 meta 接管**同一条**死隧道）。
+   * 2026-11-17 老板把安装包给了客户，客户不会开任务管理器 → 面板上一颗按钮替他做这件事。
+   */
+  restart(): void;
   /** 真停（关外网访问）。⚠️ 服务正常退出时**不要**调它，见文件头的设计说明 */
   stop(): void;
 }
@@ -321,17 +331,58 @@ export function startTunnel(opts: TunnelOpts): TunnelHandle {
     st.pid = 0;
   };
 
+  /**
+   * 手动重启（2026-11-17，面板「重启外网隧道」按钮）。
+   *
+   * 和 `stopAll` 的区别只有一个：**不置 disposed**。这里是"换一条接着跑"，
+   * 不是"关掉外网访问"，所以之后看门人还得继续看。
+   *
+   * ⚠️ 必须走 `killAll()`（杀进程 + 删 meta/日志），不能只杀进程：meta 留着的话，
+   *    下一次启动会照它"接管"那条**已经死了**的隧道 —— 那正是"重启服务也没用"的病根。
+   * ⚠️ 地址一定会换：quick tunnel 的域名是 Cloudflare 现分配的，没有"原地复活"。
+   *    想要地址永远不变只能上固定域名（Named Tunnel），那是另一件事。
+   */
+  const restartNow = (): void => {
+    if (disposed) {
+      return;
+    }
+    if (opts.enabled === false) {
+      // 配置里关掉了：点了也不该偷偷把外网打开
+      st.state = "off";
+      st.error = "配置里关掉了（tunnel: false）—— 要开外网，把它改成 true 再重启服务";
+      fire();
+      return;
+    }
+    if (!fs.existsSync(bin)) {
+      // 二进制没了（被杀软删了 / 装包时不在）：起也是白起，直接照原话说清楚
+      st.state = "error";
+      st.url = "";
+      st.error = `没找到 ${bin}（把 cloudflared 放到这里，或配 tunnel: false 关掉外网访问）`;
+      fire();
+      return;
+    }
+    stopPoll();
+    killAll();
+    st.restarts = 0; // 手动重启是"重新开始"，别把退避次数接着往上数
+    st.state = "starting";
+    st.url = "";
+    st.error = "";
+    st.since = 0;
+    spawnTunnel();
+    startWatch();
+  };
+
   // ---------------------------------------------------------------- 启动
   if (opts.enabled === false) {
     killAll();
     st.state = "off";
     st.error = "配置里关掉了（tunnel: false）";
-    return { status: () => ({ ...st }), stop: () => void 0 };
+    return { status: () => ({ ...st }), restart: restartNow, stop: () => void 0 };
   }
 
   if (!fs.existsSync(bin)) {
     setError(`没找到 ${bin}（把 cloudflared 放到这里，或配 tunnel: false 关掉外网访问）`);
-    return { status: () => ({ ...st }), stop: () => void 0 };
+    return { status: () => ({ ...st }), restart: restartNow, stop: () => void 0 };
   }
 
   // 1) 先看能不能接管上一次那条隧道 —— 能接管就不重起，地址保持不变
@@ -350,7 +401,7 @@ export function startTunnel(opts: TunnelOpts): TunnelHandle {
       waitForUrl(meta.pid); // 上次刚起、地址还没写进日志就被打断了：接着等
     }
     startWatch();
-    return { status: () => ({ ...st }), stop: stopAll };
+    return { status: () => ({ ...st }), restart: restartNow, stop: stopAll };
   }
 
   // 2) 接管不了（没跑 / 端口变了 / 进程死了）→ 清干净再起一条新的
@@ -358,5 +409,5 @@ export function startTunnel(opts: TunnelOpts): TunnelHandle {
   spawnTunnel();
   startWatch();
 
-  return { status: () => ({ ...st }), stop: stopAll };
+  return { status: () => ({ ...st }), restart: restartNow, stop: stopAll };
 }

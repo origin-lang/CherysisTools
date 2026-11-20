@@ -382,7 +382,7 @@ function bindEvents() {
   $("quickCode").oninput = updateQuickLog;
   $("quickCode").onchange = updateQuickLog;
   const submitQuick = () => {
-    const code = canonicalCode($("quickCode").value);
+    const code = canonicalCode($("quickCode").value, activeCodePrefix());
     if (!code) {
       toast("编号格式不对");
       $("quickCode").select();
@@ -608,6 +608,23 @@ function bindEvents() {
         value: setSalesDeductStock.checked ? "1" : "0",
       });
   }
+  // 当前编号段（2026-11-19 换段机制）：一年一两次的大动作，下拉选好 + 点保存两步完成。
+  // T 是套装专用段不列进来；保存走 saveSettings（后端有校验，切错会被拦）。
+  const cpSel = $("setCodePrefix");
+  if (cpSel) {
+    cpSel.innerHTML = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      .split("")
+      .filter((x) => x !== "T")
+      .map((x) => `<option value="${x}">${x} 段</option>`)
+      .join("");
+  }
+  if (cpSel) {
+    cpSel.onchange = () => {
+      // 确认框在后端（原生模态，九宫格那套 chooseAction）：点了「切换」才落库，
+      // 取消会把下拉弹回原值 —— 「选了忘保存」这种状态从根上不存在
+      post({ type: "setActiveCodePrefix", value: cpSel.value });
+    };
+  }
   const rhSel = $("setRowHeight");
   const rhCustom = $("setRowHeightCustom");
   if (rhSel) {
@@ -727,6 +744,9 @@ function init() {
   $("settleMonth").value = monthNow();
   syncTrendMonthField();
   bindEvents();
+  if (typeof ostBind === "function") {
+    ostBind(); // 每日销售 · 订单统计（client-orderstat.js）
+  }
   renderProducts();
   renderLive();
   post({ type: "loadAll" });
@@ -1058,6 +1078,19 @@ function onMessage(msg) {
       state.sales = msg.sales || [];
       renderSales();
       updateQuickLog();
+      break;
+    }
+    // ===== 每日销售 · 订单统计（client-orderstat.js）=====
+    case "orderStatLoaded": {
+      if (typeof ostOnLoaded === "function") {
+        ostOnLoaded(msg);
+      }
+      break;
+    }
+    case "orderStatResult": {
+      if (typeof ostOnResult === "function") {
+        ostOnResult(msg);
+      }
       break;
     }
     case "pasteResult": {

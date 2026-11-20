@@ -1249,9 +1249,8 @@
     $("purchTabRestock").classList.toggle("on", isRestock);
     $("purchPaneOrder").hidden = isRestock;
     $("purchPaneRestock").hidden = !isRestock;
-    // 顶栏标题跟着走。⚠️ 顶栏右侧那颗「＋ 新建」已经删了（2026-10-18 晚），
-    //    所以这里**没有**要显隐的按钮；别再把 purchaseNewBtn 接回来。
-    $("purchaseHeadTitle").textContent = isRestock ? "📦 补货跟踪" : "🧾 进货单";
+    // 顶栏整条撤了（2026-11-17 晚老板：标题不要），哪一页看页签自己就知道；
+    // 「＋ 新建」也删了（试过一轮撤了）——这里没有要显隐的东西。
   }
 
   function switchTab(which) {

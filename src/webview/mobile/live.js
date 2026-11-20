@@ -59,12 +59,12 @@
   // ---------- 工具 ----------
   /**
    * 编号归一。⚠️⚠️ **口径出处 ＝ `src/tools/shopTool/pricing.ts` 的 `canonicalCode()`**，别自己发明：
-   * 后端保存、桌面端排品输编号、手机版商品筛选的区间语法用的都是它（"纯数字算 A 段"）。
-   * 这里抄一份是为了守「独立功能文件」约定（功能自己的逻辑不进 app.js）；
-   * `purchase.js` 里也有一份同样的抄本。改这里**必须同步**那两处 —— 自检里有一条拿
-   * 后端编译产物逐例比对的断言钉着。
+   * 后端保存、桌面端排品输编号、手机版商品筛选的区间语法用的都是它。
+   * `def` = 裸数字（如 356）归到哪一段 —— 跟「当前编号段」（settings 表 active_code_prefix，
+   * 经 API.activePrefix() 拿）走；带字母的输入永远精确。改这里**必须同步**
+   * `purchase.js`/`app.js`/`restock.js` 那几份抄本 —— 自检里有一条拿后端编译产物逐例比对的断言钉着。
    */
-  function canonicalCode(raw) {
+  function canonicalCode(raw, def) {
     var s = String(raw === undefined || raw === null ? "" : raw).trim();
     var m = s.match(/^([A-Za-z])(\d{1,4})$/);
     var prefix = "A";
@@ -75,7 +75,8 @@
     } else {
       m = s.match(/^(\d{1,4})$/);
       if (m) {
-        prefix = "A";
+        var d = String(def === undefined || def === null ? "" : def).trim().toUpperCase();
+        prefix = /^[A-Z]$/.test(d) && d !== "T" ? d : "A";
         digits = m[1];
       } else {
         return null;
@@ -288,11 +289,13 @@
       '<button class="lv-gen" type="button" data-g="' +
       g +
       '" title="只生成这一组的九宫格">生成这组</button>' +
+      // 「⋯」2026-11-17 晚换成齿轮线条 SVG（老板：三个点也换成设置那个图标）——
+      // 全 App 一套线稿语言。⚠️ JS 里现拼的 HTML，引号用单引号、path 里别带引号冲突。
       '<button class="lv-more" type="button" data-g="' +
       g +
       '" title="清空本组 / 删组" aria-label="第' +
       g +
-      '组的更多操作">⋯</button>' +
+      '组的更多操作"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.74v.23a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.23a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>' +
       "</div>" +
       '<div class="lv-9">' +
       cells +
@@ -364,7 +367,8 @@
     var g = Number(inp.getAttribute("data-g"));
     var s = Number(inp.getAttribute("data-s"));
     var raw = String(inp.value || "").trim();
-    var code = raw ? canonicalCode(raw) : "";
+    // 裸数字跟「当前编号段」走（2026-11-19 换段机制）：当前段 B 时输 356 = B356
+    var code = raw ? canonicalCode(raw, API.activePrefix()) : "";
     if (raw && !code) {
       // 压根不像编号（比如 "abc"）：不落库、标红、留着让他改
       inp.classList.add("err");
@@ -992,12 +996,13 @@
         }
       };
     }
-    var cfgClose = $("liveCfgClose");
-    if (cfgClose) {
-      cfgClose.onclick = function () {
-        var b = $("liveCfg");
-        if (b) {
-          b.hidden = true;
+    // 「好了」按钮撤了（2026-11-17 晚老板：设置即点即生效，没有东西要确认）——
+    // 点弹层外面灰蒙层就关（点在 .lv-sheet 里面的不关）。
+    var cfgBg = $("liveCfg");
+    if (cfgBg) {
+      cfgBg.onclick = function (e) {
+        if (e.target === cfgBg) {
+          cfgBg.hidden = true;
         }
       };
     }

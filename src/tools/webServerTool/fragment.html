@@ -3,78 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      /* —— 三张卡，一块只讲一件事（2026-11-17 重排）——
+         改之前：启停状态、手机地址、隧道状态、两条外网链接、客户访问、配置缺失、
+         一键同步、开机自启、关服务全塞在同一张卡里，字号又只在 11~13px 之间浮动，
+         整屏一片灰字，什么都看不出先后。老板原话「太多弄在一起了」。
+         现在拆成「服务 / 外网 / 其他」三张，每张自己带灯和自己的按钮；
+         配置和那几段长说明收进底部折叠条（配置默认展开，见下面 #foldCfg）。 */
       .ws-card {
         border: 1px solid var(--vscode-panel-border);
-        border-left-width: 3px;
-        border-radius: 4px;
-        padding: 12px 14px;
-        margin-bottom: 14px;
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin-bottom: 10px;
       }
-      .ws-card.on {
+      /* 只有「服务」那张带状态色边（on/off 由脚本切） */
+      #wsCard {
+        border-left-width: 3px;
+      }
+      #wsCard.on {
         border-left-color: var(--vscode-charts-green, #3fb950);
       }
-      .ws-card.off {
+      #wsCard.off {
         border-left-color: var(--vscode-charts-gray, #6e7681);
       }
+
       .ws-head {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         flex-wrap: wrap;
-      }
-      .ws-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        display: inline-block;
-      }
-      .ws-card.on .ws-dot {
-        background: var(--vscode-charts-green, #3fb950);
-        box-shadow: 0 0 5px var(--vscode-charts-green, #3fb950);
-      }
-      .ws-card.off .ws-dot {
-        background: var(--vscode-charts-gray, #6e7681);
       }
       .ws-title {
         font-weight: 600;
+        font-size: 13px;
       }
-      .ws-hint {
-        opacity: 0.7;
-        font-size: 12px;
-        margin-top: 6px;
-      }
-      .ws-main-btn {
-        margin-left: auto;
-        padding: 5px 16px;
-        cursor: pointer;
-        border: 1px solid transparent;
-        border-radius: 3px;
-        background: var(--vscode-button-background);
-        color: var(--vscode-button-foreground);
-      }
-      .ws-main-btn:hover {
-        background: var(--vscode-button-hoverBackground);
-      }
-      .ws-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 8px;
-        flex-wrap: wrap;
-      }
-      .ws-label {
-        min-width: 66px;
-        opacity: 0.85;
-      }
-      .ws-url {
-        font-family: var(--vscode-editor-font-family);
-        color: var(--vscode-textLink-foreground);
-        cursor: pointer;
-        text-decoration: underline dotted;
-      }
-      /* 隧道状态点：绿=在线、黄=重连中、红=没开起来/已关。
-         老板 2026-11-14："客户可能不知道状态" —— 其实是**他自己**看不出来隧道死没死，
-         而地址一旦换了，客户手里的旧链接就废了，所以这盏灯要显眼。 */
+
+      /* 一盏灯两个用途：卡① 的启停状态、卡② 的隧道状态。全文件只此一处定义。 */
       .ws-dot {
         flex: none;
         width: 8px;
@@ -82,6 +49,13 @@
         border-radius: 50%;
         background: var(--vscode-descriptionForeground);
       }
+      #wsCard.on .ws-dot {
+        background: var(--vscode-charts-green, #3fb950);
+      }
+      #wsCard.off .ws-dot {
+        background: var(--vscode-charts-gray, #6e7681);
+      }
+      /* 隧道灯：绿=在线、黄=重连中、红=没开起来/已关 */
       .ws-dot.up {
         background: #2ea043;
       }
@@ -91,36 +65,240 @@
       .ws-dot.off {
         background: #cf222e;
       }
+
+      /* 一行一个「标签 + 值 + 一颗按钮」。标签钉 52px（正好装下 4 个汉字），
+         三张卡里的行左边缘就自然对齐，扫一眼不会散。 */
+      .ws-kv {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+      .ws-k {
+        flex: 0 0 52px;
+        font-size: 12px;
+        color: var(--vscode-descriptionForeground);
+      }
+      .ws-url {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-family: var(--vscode-editor-font-family);
+        font-size: 12px;
+        color: var(--vscode-textLink-foreground);
+        cursor: pointer;
+        text-decoration: underline dotted;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .ws-state {
         font-size: 12px;
-        opacity: 0.9;
+        opacity: 0.85;
       }
-      .ws-mini {
-        padding: 2px 9px;
+      /* 地址行（局域网 / 内部人员 / 外部客户）：**标签、地址、复制按钮同一行**（2026-11-17 二改）。
+         老板原话：「局域网 http://192.168.1.5:666 这两个之间能不能不换行」。
+         上一版是"标签+复制一行、地址独占下一行"，看着像标签和地址被拆开了。
+         但地址本身必须能折行：外网那条 57 个字符，300px 里不折就只能截断，
+         而截断正是他最初抱怨的「都没展示了」。所以这里三者共用一行 ——
+         标签 52px 固定，地址吃掉剩余宽度、在**自己内部**折行，复制按钮钉行尾。
+         ⚠️ 不许把 white-space 改回 nowrap + ellipsis（会退回「https://calculate…」）。 */
+      .ws-link {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .ws-link .ws-btn {
+        flex: none;
+      }
+      .ws-url.break {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 11px;
+        line-height: 1.5;
+        white-space: normal;
+        word-break: break-all;
+        overflow: visible;
+        text-overflow: clip;
+      }
+      /* 说明文字统一 11px + 淡一档：比正文明显低一层，才看得出"这不是要点" */
+      .ws-note {
+        font-size: 11px;
+        opacity: 0.72;
+        line-height: 1.6;
+        margin-top: 6px;
+      }
+      .ws-path {
+        font-size: 11px;
+        opacity: 0.6;
+        word-break: break-all;
+        margin-top: 6px;
+      }
+      .ws-warn {
+        color: var(--vscode-charts-orange, #d29922);
         font-size: 12px;
+      }
+
+      /* 按钮只有两种：主按钮（启停）+ 小按钮（其余全部）。
+         以前复制/打开/选文件夹/修改全是同一个长相，看不出哪个是主动作。 */
+      .ws-main-btn {
+        margin-left: auto;
+        padding: 4px 14px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        border-radius: 3px;
+        background: var(--vscode-button-background);
+        color: var(--vscode-button-foreground);
+      }
+      .ws-main-btn:hover {
+        background: var(--vscode-button-hoverBackground);
+      }
+      /* 停止态：半透明红底 + 红字（2026-11-17 老板选「方案二」）。
+         启停是同一颗按钮切状态，颜色不分开就只能读字 —— 容易凭肌肉记忆误点。
+         跟一键同步的绿/粉同一个体系，不抢眼但一眼看出"现在开着、按了会停"。
+         ⚠️ 靠 .stop 类切换，别在 JS 里手写 style。 */
+      .ws-main-btn.stop {
+        background: rgba(241, 76, 76, 0.16);
+        color: #f14c4c;
+        border-color: rgba(241, 76, 76, 0.45);
+      }
+      .ws-main-btn.stop:hover {
+        background: rgba(241, 76, 76, 0.26);
+        border-color: rgba(241, 76, 76, 0.7);
+      }
+      body.vscode-light .ws-main-btn.stop {
+        background: rgba(176, 42, 55, 0.1);
+        color: #b02a37;
+        border-color: rgba(176, 42, 55, 0.4);
+      }
+      .ws-btn {
+        flex: none;
+        padding: 1px 9px;
+        font-size: 12px;
+        line-height: 1.6;
         cursor: pointer;
         border: 1px solid var(--vscode-button-secondaryBackground);
         border-radius: 3px;
         background: var(--vscode-button-secondaryBackground);
         color: var(--vscode-button-secondaryForeground);
       }
-      .ws-mini:hover {
+      .ws-btn:hover {
         border-color: var(--vscode-focusBorder);
       }
+      .ws-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      /* 一行里最后一颗按钮钉到最右边：「重启隧道」「设为开机自启」这些都在行尾 */
+      .ws-kv > .ws-btn:last-child {
+        margin-left: auto;
+      }
+      /* 按钮文案偶尔偏长（「VS Code 那边还没填路径，没东西可抄」），
+         300px 侧栏里放不下时让它内部换行，不许把卡撑出横向滚动条。 */
+      .ws-kv > .ws-btn {
+        max-width: 100%;
+        white-space: normal;
+        text-align: center;
+      }
+
+      /* —— 彩色按钮（2026-11-17 二改：老板「你这配色也太丑了」）——
+         第一版是**实心高饱和浅块 + 深字**（#54aeff / #7ee787 / #ffb3c7），
+         四颗并排像四张荧光便利贴，深色面板里扎眼。
+         现在照 VS Code 自己 badge 的做法：**半透明色底(16%) + 亮色字 + 同色淡描边**，
+         颜色还在、但不跳。深色一套，浅色另给一套（VS Code 在 body 上打 vscode-light）。
+         ⚠️ 不可用态只降透明度、**不许变灰**（老板：「按钮不能全灰色」）。 */
+      .ws-btn.blue,
+      .ws-btn.mint,
+      .ws-btn.pink,
+      .ws-btn.sand {
+        font-weight: 600;
+      }
+      .ws-btn.blue {
+        background: rgba(77, 170, 252, 0.16);
+        color: #4daafc;
+        border-color: rgba(77, 170, 252, 0.45);
+      }
+      .ws-btn.blue:hover {
+        background: rgba(77, 170, 252, 0.28);
+        border-color: rgba(77, 170, 252, 0.7);
+      }
+      .ws-btn.mint {
+        background: rgba(137, 209, 133, 0.16);
+        color: #89d185;
+        border-color: rgba(137, 209, 133, 0.45);
+      }
+      .ws-btn.mint:hover {
+        background: rgba(137, 209, 133, 0.28);
+        border-color: rgba(137, 209, 133, 0.7);
+      }
+      .ws-btn.pink {
+        background: rgba(224, 139, 156, 0.16);
+        color: #e08b9c;
+        border-color: rgba(224, 139, 156, 0.45);
+      }
+      .ws-btn.pink:hover {
+        background: rgba(224, 139, 156, 0.28);
+        border-color: rgba(224, 139, 156, 0.7);
+      }
+      .ws-btn.sand {
+        background: rgba(215, 186, 125, 0.14);
+        color: #d7ba7d;
+        border-color: rgba(215, 186, 125, 0.4);
+      }
+      .ws-btn.sand:hover {
+        background: rgba(215, 186, 125, 0.24);
+        border-color: rgba(215, 186, 125, 0.65);
+      }
+      /* 浅色主题：半透明底会淡到看不见、亮色字也会糊 —— 各换一套深色字 */
+      body.vscode-light .ws-btn.blue {
+        background: rgba(11, 92, 173, 0.1);
+        color: #0b5cad;
+        border-color: rgba(11, 92, 173, 0.4);
+      }
+      body.vscode-light .ws-btn.mint {
+        background: rgba(47, 112, 41, 0.1);
+        color: #2f7029;
+        border-color: rgba(47, 112, 41, 0.4);
+      }
+      body.vscode-light .ws-btn.pink {
+        background: rgba(168, 58, 86, 0.1);
+        color: #a83a56;
+        border-color: rgba(168, 58, 86, 0.4);
+      }
+      body.vscode-light .ws-btn.sand {
+        background: rgba(122, 91, 18, 0.1);
+        color: #7a5b12;
+        border-color: rgba(122, 91, 18, 0.4);
+      }
+      .ws-btn.blue:disabled,
+      .ws-btn.mint:disabled,
+      .ws-btn.pink:disabled,
+      .ws-btn.sand:disabled {
+        opacity: 0.55;
+      }
+      /* 外网卡的「重启外网隧道」：颜色跟「终端关闭服务」那颗**半透明蓝**对齐
+         （2026-11-17 老板终定），但靠右 —— 那颗主按钮才有实心蓝。
+         ⚠️ 靠右只能靠 margin-left:auto，别指望 .ws-btn 自带。 */
+      #wsTunRestartBtn {
+        margin-left: auto;
+      }
+
+      /* 配置表单：74px 的标签栏比原来的 92px 窄，窄侧栏里输入框才留得下字 */
       .ws-form {
         display: grid;
-        grid-template-columns: 92px 1fr auto;
-        gap: 8px 10px;
+        grid-template-columns: 74px minmax(0, 1fr) auto;
+        gap: 6px 8px;
         align-items: center;
       }
       .ws-form input {
         width: 100%;
-        box-sizing: border-box;
         background: var(--vscode-input-background);
         color: var(--vscode-input-foreground);
         border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-        padding: 4px 6px;
+        padding: 3px 6px;
         border-radius: 2px;
+        font-size: 12px;
       }
       /* 只读的密码框：不灰得看不清，但也不像能直接打字 —— 点「修改」才亮边框 */
       .ws-form input[readonly] {
@@ -144,39 +322,59 @@
         flex: 1;
         min-width: 0;
       }
-      /* 眼睛：窄一点。只是切明文/打码，和「修改」摆一起要能一眼分开 */
       .ws-eye {
         flex: none;
-        padding: 2px 7px;
-        min-width: 28px;
-        line-height: 1.35;
+        padding: 1px 7px;
+        min-width: 26px;
+        line-height: 1.6;
       }
-      .ws-sect {
-        margin-top: 18px;
+
+      /* —— 折叠条：配置 / 对一对 / cmd / 踩坑 ——
+         ⚠️ 配置那条默认 open：一键同步就在它第一行，收起来等于又把那按钮藏了（踩过一次）。 */
+      .ws-fold {
+        border-top: 1px solid var(--vscode-panel-border);
+        margin-top: 10px;
+      }
+      .ws-fold > summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        padding: 8px 2px;
+        font-size: 13px;
         font-weight: 600;
-        border-bottom: 1px solid var(--vscode-panel-border);
-        padding-bottom: 5px;
-        margin-bottom: 10px;
+        user-select: none;
       }
-      .ws-path {
-        font-size: 11px;
-        opacity: 0.65;
-        word-break: break-all;
-        margin-top: 8px;
+      .ws-fold > summary::-webkit-details-marker {
+        display: none;
       }
-      .ws-warn {
-        color: var(--vscode-charts-orange, #d29922);
+      .ws-fold > summary::before {
+        content: "▸";
+        opacity: 0.55;
+        font-weight: 400;
       }
+      .ws-fold[open] > summary::before {
+        content: "▾";
+      }
+      .ws-fold > summary:hover {
+        color: var(--vscode-textLink-foreground);
+      }
+      .ws-fold-body {
+        padding: 0 0 8px;
+      }
+
+      /* 两边对一对：一张小条一个目录，左边色条标状态 */
       .ws-sync {
         display: flex;
         flex-direction: column;
-        gap: 7px;
+        gap: 6px;
       }
       .ws-sync-item {
         border: 1px solid var(--vscode-panel-border);
         border-left-width: 3px;
         border-radius: 4px;
-        padding: 7px 9px;
+        padding: 6px 8px;
         font-size: 12px;
       }
       .ws-sync-item.same {
@@ -198,7 +396,7 @@
       .ws-badge {
         font-weight: 500;
         font-size: 11px;
-        padding: 1px 7px;
+        padding: 0 7px;
         border-radius: 9px;
         border: 1px solid currentColor;
       }
@@ -215,7 +413,7 @@
       .ws-sync-v {
         display: flex;
         gap: 6px;
-        margin-top: 3px;
+        margin-top: 2px;
         font-family: var(--vscode-editor-font-family);
         font-size: 11px;
         word-break: break-all;
@@ -225,169 +423,205 @@
         opacity: 0.6;
         flex: 0 0 44px;
       }
-      .ws-note {
-        margin-top: 14px;
-        font-size: 12px;
-        opacity: 0.75;
-        line-height: 1.7;
-      }
-      .ws-note b {
-        opacity: 1;
-      }
     </style>
   </head>
   <body>
-    <div id="wsCard" class="ws-card off">
+    <!-- ① 服务：只讲启停和"手机该连哪个地址" -->
+    <section class="ws-card off" id="wsCard">
       <div class="ws-head">
         <span class="ws-dot"></span>
         <span class="ws-title" id="wsState">服务未启动</span>
-        <button class="ws-main-btn" id="wsMainBtn" title="启动/停止网页版服务">▶ 启动网页版服务</button>
+        <button
+          class="ws-main-btn"
+          id="wsMainBtn"
+          title="启动会在 VS Code 里开一个「Cherysis 网页版」终端跑服务；停它就 Ctrl+C 或关掉那个终端"
+        >
+          ▶ 启动网页版服务
+        </button>
       </div>
-      <div class="ws-hint" id="wsHint">
-        点右边「启动」会在 VS Code 里开一个「Cherysis 网页版」终端跑服务（Ctrl+C 或关掉它即停）；手机要连同一个
-        Wi-Fi。
+      <div class="ws-note" id="wsHint">
+        点「启动」会开一个终端跑服务（Ctrl+C 即停）；手机要连同一个 Wi-Fi。
       </div>
-      <div class="ws-row" id="wsUrlRow" style="display: none">
-        <span class="ws-label">手机访问</span>
-        <span class="ws-url" id="wsUrl" title="点一下用浏览器打开"></span>
-        <button class="ws-mini" id="wsCopyBtn">复制</button>
-        <button class="ws-mini" id="wsOpenBtn">在浏览器打开</button>
+      <div class="ws-link" id="wsUrlRow" style="display: none">
+        <span class="ws-k">局域网</span>
+        <span class="ws-url break" id="wsUrl" title="点一下用浏览器打开"></span>
+        <button class="ws-btn" id="wsCopyBtn">复制</button>
       </div>
-      <!-- 隧道状态 + 两条链接（2026-11-14）：
-           原来是孤零零一行「外网访问」，看不出隧道是活着还是在重连，也分不清该把哪条发人。
-           现在：① 一盏灯 + 一句人话（在线多久 / 断开重连第几次 / 配置里关掉了）；
-                 ② 内部人员用后台（要密码）；③ 外部客户用只读页（随机路径，不要密码）。
-           ⚠️ 客户那条地址**由服务端拼**（ping 的 catalogPath）：路径是随机的，
-              写死成 /c 的话，服务端一换挂载点这里就是一条 404。 -->
-      <div class="ws-row" id="wsTunRow" style="display: none">
-        <span class="ws-label">外网隧道</span>
+      <div class="ws-kv" id="wsNoCfgRow" style="display: none">
+        <span class="ws-k">配置文件</span>
+        <span class="ws-warn" id="wsNoCfgText">配置文件还不存在</span>
+        <button class="ws-btn" id="wsGenBtn">按 VS Code 设置生成</button>
+      </div>
+    </section>
+
+    <!-- ② 外网：隧道状态 + 两条链接 + 谁来过。
+         ⚠️ 客户那条地址**由服务端拼**（ping 的 catalogPath）：路径是随机的，
+            写死成 /c 的话，服务端一换挂载点这里就是一条 404。 -->
+    <section class="ws-card" id="netBlock" style="display: none">
+      <div class="ws-head" id="wsTunRow">
         <span class="ws-dot" id="wsTunDot"></span>
-        <span class="ws-state" id="wsTunText">未开启</span>
+        <span class="ws-title">外网</span>
+        <!-- 重启隧道（2026-11-17）：quick tunnel 会被 Cloudflare 那头悄悄回收 ——
+             进程还在跑、链接已经死了，重启服务也没用（会接管同一条死隧道）。
+             客户不会开任务管理器，所以这颗按钮替他杀 cloudflared。
+             ⚠️ 点完地址一定变，旧链接作废，得重新发给人。 -->
+        <button
+          class="ws-btn blue"
+          id="wsTunRestartBtn"
+          title="客户打不开链接时点这里：杀掉 cloudflared 换一条新隧道（地址会变，约 5~15 秒出新链接）"
+        >
+          重启外网隧道
+        </button>
       </div>
-      <div class="ws-row" id="wsTunnelRow" style="display: none">
-        <span class="ws-label">内部人员</span>
-        <span class="ws-url" id="wsTunnelUrl" title="点一下用浏览器打开"></span>
-        <button class="ws-mini" id="wsTunnelCopyBtn">复制</button>
-        <button class="ws-mini" id="wsTunnelOpenBtn">在浏览器打开</button>
-        <span class="ws-hint">员工手机/电脑用，要密码</span>
+      <div class="ws-note ws-state" id="wsTunText">未开启</div>
+      <div class="ws-link" id="wsTunnelRow" style="display: none">
+        <span class="ws-k">内部人员</span>
+        <span class="ws-url break" id="wsTunnelUrl" title="点一下用浏览器打开（员工用，要密码）"></span>
+        <button class="ws-btn" id="wsTunnelCopyBtn">复制</button>
       </div>
-      <div class="ws-row" id="wsCatalogRow" style="display: none">
-        <span class="ws-label">外部客户</span>
-        <span class="ws-url" id="wsCatalogUrl" title="点一下用浏览器打开"></span>
-        <button class="ws-mini" id="wsCatalogCopyBtn">复制</button>
-        <button class="ws-mini" id="wsCatalogOpenBtn">在浏览器打开</button>
-        <span class="ws-hint">只读目录，只显示在售的编号/名称/封面</span>
+      <div class="ws-link" id="wsCatalogRow" style="display: none">
+        <span class="ws-k">外部客户</span>
+        <span class="ws-url break" id="wsCatalogUrl" title="点一下用浏览器打开（客户用，只读、不要密码）"></span>
+        <button class="ws-btn" id="wsCatalogCopyBtn">复制</button>
       </div>
       <!-- 客户页来过几个人（2026-11-14 老板：「是否可以看到是否有外部人员访问」）。
-           ⚠️ 只显示"今天几次 + 最近一次是谁"，不记看过哪些商品 —— 客户一翻几十个，
-              记下来既吵又涨文件，他真正要知道的只是"有没有人来"。 -->
-      <div class="ws-row" id="wsVisitRow" style="display: none">
-        <span class="ws-label">客户访问</span>
+           ⚠️ 只显示"今天几次 + 最近一次是谁"，不记看过哪些商品。 -->
+      <div class="ws-kv" id="wsVisitRow" style="display: none">
+        <span class="ws-k">客户访问</span>
         <span class="ws-state" id="wsVisitText"></span>
       </div>
-      <div class="ws-row" id="wsNoCfgRow" style="display: none">
-        <span class="ws-warn" id="wsNoCfgText">网页版的配置文件还不存在</span>
-        <button class="ws-mini" id="wsGenBtn">按 VS Code 设置生成</button>
+    </section>
+
+    <!-- ③ 其他：低频但"哪天要关掉"就得找得到的两件事 -->
+    <section class="ws-card">
+      <div class="ws-head">
+        <span class="ws-title">其他</span>
       </div>
-      <!-- 「一键同步」**放在上面这一行**（不是只放在页面底部「和 VS Code 对一对」那一节里）：
-           老板第一次找它的时候翻了半天没找到 —— 「哪里提供了按钮 我怎么没看见」。
-           放在最显眼、紧挨着「按 VS Code 设置生成」的位置：这两个本来就是同一类动作
-           （都是"照 VS Code 那边抄"），摆在一起才顺手。
-           页面底部那一节里还有一份，那里是"发现两边不一致"时最顺手的位置。 -->
-      <div class="ws-row" id="wsSyncRowTop" style="display: none">
-        <span class="ws-label">一键同步</span>
-        <button class="ws-mini" id="wsSyncBtnTop">把 VS Code 的两个路径写进网页版</button>
-        <span class="ws-hint" id="wsSyncWarnTop" style="display: none">会盖掉网页版现在的路径</span>
+      <div class="ws-kv">
+        <span class="ws-k">开机自启</span>
+        <span class="ws-state" id="wsAutoState">未设置</span>
+        <button class="ws-btn" id="wsAutoBtn">设为开机自启</button>
       </div>
-      <div class="ws-row">
-        <span class="ws-label">开机自启</span>
-        <span id="wsAutoState">未设置</span>
-        <button class="ws-mini" id="wsAutoBtn">设为开机自启</button>
+      <div class="ws-kv">
+        <span class="ws-k">关服务</span>
+        <button class="ws-btn blue" id="wsStopCmdBtn" title="不开 VS Code 也能关：跑同一个脚本，会显示是谁占着端口">
+          终端关闭服务
+        </button>
       </div>
-      <div class="ws-row">
-        <span class="ws-label">关服务</span>
-        <button class="ws-mini" id="wsStopCmdBtn">在终端里用 cmd 关掉</button>
-        <span class="ws-hint" id="wsStopHint" style="margin-top: 0">
-          不开 VS Code 时用：双击扩展目录里的「停止服务.cmd」（同一个脚本，会显示是谁占着端口）
-        </span>
+      <div class="ws-note" id="wsStopHint">
+        不开 VS Code 时：双击扩展目录里的「停止服务.cmd」。
       </div>
-    </div>
+    </section>
 
-    <div class="ws-sect">配置（存进扩展目录那份 cherysis-server.config.json）</div>
-    <div class="ws-form">
-      <label class="ws-label" for="ws_storage">数据目录</label>
-      <input id="ws_storage" placeholder="shop.db 所在的文件夹，如 D:\data" />
-      <button class="ws-mini" data-ws-pick="storageDir">选文件夹</button>
+    <!-- ⚠️ 四条折叠**全部默认 open**（2026-11-17 老板：「默认所有（折叠）都展开吧」）。
+         它们留着的意义只是"分组 + 一条分隔线"，不是"省地方"——
+         收起来他就以为里面的东西没了（地址行被折叠遮住的误会刚发生过）。
+         保留 details 结构：哪天内容再多，还能手动收。 -->
+    <!-- 配置：「一键同步」就在第一行，收起等于又把它藏了 -->
+    <details class="ws-fold" id="foldCfg" open>
+      <summary>配置</summary>
+      <div class="ws-fold-body">
+        <!-- 「一键同步」放在配置区最上面：
+             老板第一次找它时翻了半天没找到（「哪里提供了按钮 我怎么没看见」）。
+             2026-11-17 再改版：**不再整行拉满**，跟其他按钮一样靠右站；颜色表状态 ——
+             一致=浅绿、不一致=浅粉、VS Code 没填=浅黄（他特意说过"按钮不能全灰"）。 -->
+        <div class="ws-kv" id="wsSyncRowTop" style="display: none">
+          <span class="ws-k">一键同步</span>
+          <span class="ws-warn" id="wsSyncWarnTop" style="display: none">会盖掉现有的</span>
+          <button class="ws-btn sand" id="wsSyncBtnTop">抄 VS Code 的路径过来</button>
+        </div>
+        <div class="ws-form">
+          <label class="ws-k" for="ws_storage">数据目录</label>
+          <input id="ws_storage" placeholder="shop.db 所在文件夹，如 D:\data" />
+          <button class="ws-btn" data-ws-pick="storageDir">选文件夹</button>
 
-      <label class="ws-label" for="ws_image">图片目录</label>
-      <input id="ws_image" placeholder="商品图片根目录" />
-      <button class="ws-mini" data-ws-pick="imageDir">选文件夹</button>
+          <label class="ws-k" for="ws_image">图片目录</label>
+          <input id="ws_image" placeholder="商品图片根目录" />
+          <button class="ws-btn" data-ws-pick="imageDir">选文件夹</button>
 
-      <label class="ws-label" for="ws_cache">本机缓存</label>
-      <input id="ws_cache" placeholder="留空 = 用这台机器的默认目录（推荐）" />
-      <button class="ws-mini" data-ws-pick="cacheDir">选文件夹</button>
+          <label class="ws-k" for="ws_cache">本机缓存</label>
+          <input id="ws_cache" placeholder="留空 = 本机默认目录（推荐）" />
+          <button class="ws-btn" data-ws-pick="cacheDir">选文件夹</button>
 
-      <label class="ws-label" for="ws_port">端口</label>
-      <input id="ws_port" type="number" min="1" max="65535" />
-      <span style="font-size: 12px; opacity: 0.7">被占就换个端口</span>
+          <label class="ws-k" for="ws_port">端口</label>
+          <input id="ws_port" type="number" min="1" max="65535" />
+          <span class="ws-note" style="margin-top: 0">被占就换一个</span>
 
-      <!-- 外网密码（2026-11-08 老板要的）：**平时只读、打码显示，点「修改」才能改，再点「确定」写盘**。
-           为什么不做"直接可编辑 + 保存配置一起提交"：
-             · 「保存配置」那颗按钮管的是四个路径，手滑点一下不该动密码；
-             · 密码改错=所有人都进不来，必须是一次独立的、明确的两步动作。
-           ⚠️ 打码（type=password）不是防谁，是别让它被截图/录屏顺手带出去。
-           2026-11-14 老板：「密码那边加个眼睛，要不然我不知道密码写了啥」——
-           光靠"点修改才看得到"的话，看一眼就得进编辑态，容易手滑改掉。
-           所以另给一颗眼睛：只读态也能临时看明文，改不了。 -->
-      <label class="ws-label" for="ws_pw">外网密码</label>
-      <!-- 密码这一行单独包一层 flex：格子模板是「标签 | 输入 | 按钮」，而这里要塞
-           两个按钮（眼睛 + 修改）。直接并排加第三、四个按钮会把「修改」挤到下一行、
-           正好压在下方的说明文字上。 -->
-      <div class="ws-pwline">
-        <input id="ws_pw" type="password" readonly autocomplete="new-password"
-               placeholder="留空 = 不设密码（谁拿到外网链接谁就能改库）" />
-        <button class="ws-mini ws-eye" id="wsPwEye" type="button" title="看一眼现在的密码（只是看，改不了）">👁</button>
-        <button class="ws-mini" id="wsPwEditBtn" type="button">修改</button>
+          <!-- 外网密码（2026-11-08 老板要的）：**平时只读、打码显示，点「修改」才能改，再点「确定」写盘**。
+               为什么不做"直接可编辑 + 保存配置一起提交"：
+                 · 「保存配置」那颗按钮管的是四个路径，手滑点一下不该动密码；
+                 · 密码改错=所有人都进不来，必须是一次独立的、明确的两步动作。
+               ⚠️ 打码（type=password）不是防谁，是别让它被截图/录屏顺手带出去。
+               2026-11-14 老板：「密码那边加个眼睛，要不然我不知道密码写了啥」——
+               所以另给一颗眼睛：只读态也能临时看明文，改不了。 -->
+          <label class="ws-k" for="ws_pw">外网密码</label>
+          <div class="ws-pwline">
+            <input
+              id="ws_pw"
+              type="password"
+              readonly
+              autocomplete="new-password"
+              placeholder="留空 = 不设密码（谁拿到链接谁就能改库）"
+            />
+            <button class="ws-btn ws-eye" id="wsPwEye" type="button" title="看一眼现在的密码（只是看，改不了）">👁</button>
+            <button class="ws-btn" id="wsPwEditBtn" type="button">修改</button>
+          </div>
+          <span class="ws-k"></span>
+          <span class="ws-note" id="wsPwHint" style="grid-column: 2 / -1; margin-top: 0">
+            只拦<b>外网（隧道）</b>来的人；同一局域网、本机都不弹。登录要<b>用户名（tiantian）+ 密码</b>。改完要重启服务才生效。
+          </span>
+
+          <span class="ws-k"></span>
+          <span class="ws-note" id="wsCacheHint" style="grid-column: 2 / -1; display: none; margin-top: 0"></span>
+          <span class="ws-k"></span>
+          <span class="ws-note" id="wsCacheFilled" style="grid-column: 2 / -1; margin-top: 0"></span>
+        </div>
+        <div class="ws-kv">
+          <button class="ws-btn" id="wsSaveBtn">保存配置</button>
+          <button class="ws-btn" id="wsOpenCfgBtn">打开配置文件</button>
+        </div>
+        <div class="ws-path" id="wsCfgPath"></div>
+        <!-- 面板自己的版本号（2026-11-17）：老板几次问「按钮/网址怎么没有」，
+             有一半是"webview 还是旧面板"（html/js 跟着 vsix 走，不重载窗口不变）。
+             一行灰字就能秒判，省一轮来回。 -->
+        <div class="ws-path" id="wsVer" style="margin-top: 2px"></div>
       </div>
-      <span class="ws-label"></span>
-      <span class="ws-hint" id="wsPwHint" style="grid-column: 2 / -1">
-        只拦<b>外网（隧道）</b>来的人；同一局域网、本机都不弹。登录要<b>用户名（tiantian）+ 密码</b>。改完要重启服务才生效，所有设备都要重新登一次。
-      </span>
+    </details>
 
-      <span class="ws-label"></span>
-      <span class="ws-hint" id="wsCacheHint" style="grid-column: 2 / -1; display: none"></span>
-      <span class="ws-label"></span>
-      <span class="ws-hint" id="wsCacheFilled" style="grid-column: 2 / -1"></span>
-    </div>
-    <div class="ws-row" style="margin-top: 12px">
-      <button class="ws-mini" id="wsSaveBtn">保存配置</button>
-      <button class="ws-mini" id="wsOpenCfgBtn">打开配置文件</button>
-      <span class="ws-path" id="wsCfgPath"></span>
-    </div>
+    <!-- 和 VS Code 对一对：只有"发现两边不一致"时才需要看，所以收起来 -->
+    <details class="ws-fold" id="foldSync" open>
+      <summary>和 VS Code 对一对</summary>
+      <div class="ws-fold-body">
+        <!-- 注：「一键同步」那颗按钮**在上面配置区的第一行**（见 #wsSyncRowTop）。
+             这里不再放第二颗 —— 同一个动作摆两处，一处显示一处不显示，只会让人以为是两个功能。 -->
+        <div class="ws-sync" id="wsSyncList"></div>
+        <div class="ws-note" id="wsSyncSummary"></div>
+        <div class="ws-note">
+          网页版服务和 VS Code 面板是<b>两份各自存的配置、互不相读</b>（网页服务端只认
+          <code>cherysis-server.config.json</code>）。数据目录必须两边都指到同一份库，
+          否则等于对着另一个库录数据。
+        </div>
+      </div>
+    </details>
 
-    <div class="ws-sect">和 VS Code 面板对一对</div>
-    <!-- 注：「一键同步」那颗按钮**在上面**，紧挨着「按 VS Code 设置生成」（见 #wsSyncRowTop）。
-         这里不再放第二颗 —— 同一个动作摆两处，一处显示一处不显示，只会让人以为是两个功能。 -->
-    <div class="ws-sync" id="wsSyncList"></div>
-    <div class="ws-hint" id="wsSyncSummary" style="margin-top: 8px"></div>
-    <div class="ws-hint">
-      网页版服务和 VS Code 面板是<b>两份各自存的配置、互不相读</b>（网页服务端只认
-      <code>cherysis-server.config.json</code>），所以改了一边另一边不会跟。上面不一致时两边都要改：
-      网页版这边改完「保存配置」，面板那侧去设置里改（数据目录 <code>cherysis.storageDir</code>、图片目录
-      <code>cherysis.shopTool.imageDir</code>）。数据目录必须两边都指到同一份库，否则等于对着另一个库录数据。
-      懒得两边各打一遍就点上面的<b>「一键同步」</b>—— 它只抄<b>数据目录 / 图片目录</b>，
-      端口、密码、外网开关、本机缓存一律不动（这些 VS Code 那边根本没有对应设置）。
-    </div>
+    <!-- 扩展目录里那几个 cmd：不开 VS Code 时才需要，平时用不上 -->
+    <details class="ws-fold" id="foldCmd" open>
+      <summary>扩展目录里的 cmd（不开 VS Code 也能用）</summary>
+      <div class="ws-fold-body">
+        <div class="ws-note" id="wsCmdList" style="margin-top: 0"></div>
+      </div>
+    </details>
 
-    <div class="ws-sect">扩展目录里那几个 cmd（不开 VS Code 也能用）</div>
-    <div class="ws-note" id="wsCmdList"></div>
-
-    <div class="ws-note">
-      <b>几个容易踩的点</b><br />
-      · 数据目录 / 图片目录必须是这台机器读得到的路径；<b>本机缓存要放本机盘</b>（放共享盘会又慢又多人互踩）。<br />
-      · 改完配置要重新「启动」才生效（端口改了尤其明显）。<br />
-      · 起服务前记得放行防火墙，否则这台自己能开、手机连不上。<br />
-      · 别一边开着 VS Code 工具面板改数据、一边开着网页版改同一份库：电脑版的撤销是整库回滚，会把另一边刚写的一起抹掉。
-    </div>
+    <details class="ws-fold" id="foldTips" open>
+      <summary>几个容易踩的点</summary>
+      <div class="ws-fold-body">
+        <div class="ws-note" style="margin-top: 0">
+          · 数据目录 / 图片目录必须是这台机器读得到的路径；<b>本机缓存要放本机盘</b>（放共享盘会又慢又多人互踩）。<br />
+          · 改完配置要重新「启动」才生效（端口改了尤其明显）。<br />
+          · 起服务前记得放行防火墙，否则这台自己能开、手机连不上。<br />
+          · 别一边开着 VS Code 工具面板改数据、一边开着网页版改同一份库：电脑版的撤销是整库回滚，会把另一边刚写的一起抹掉。
+        </div>
+      </div>
+    </details>
   </body>
 </html>

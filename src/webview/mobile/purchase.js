@@ -121,7 +121,7 @@
    * ⚠️ 改这里**必须同步**上面那几处；`check-purchase.cjs` 里有一条拿**后端编译产物**逐例比对的
    *   断言钉着（防两边悄悄漂开）。
    */
-  function canonicalCode(raw) {
+  function canonicalCode(raw, def) {
     var s = String(raw === undefined || raw === null ? "" : raw).trim();
     var m = s.match(/^([A-Za-z])(\d{1,4})$/);
     var prefix = "A";
@@ -132,7 +132,8 @@
     } else {
       m = s.match(/^(\d{1,4})$/);
       if (m) {
-        prefix = "A";
+        var d = String(def === undefined || def === null ? "" : def).trim().toUpperCase();
+        prefix = /^[A-Z]$/.test(d) && d !== "T" ? d : "A";
         digits = m[1];
       } else {
         return null;
@@ -2125,8 +2126,8 @@
     };
 
     // 列表屏
-    // ⚠️ 顶栏那颗「＋ 新建」已删（2026-10-18 晚，老板嫌多余）——
-    //    新建只走日历那天卡里的 [data-newday]，见下面 purchaseList 的 click 分发。
+    // ⚠️ 顶栏那颗「＋ 新建」删过两回（2026-10-18 老板嫌多余；2026-11-17 加回试了一轮，
+    //    老板「算了还是不要＋了」又撤了）——新建只走日历那天卡里的 [data-newday]。
     //    **别把按钮加回来**：check-mobile-wiring 有断言盯着 purchaseNewBtn 不许复活。
     $("purchaseList").onclick = function (e) {
       var del = e.target.closest("[data-del]");
@@ -2425,7 +2426,8 @@
         //   `canonicalCode` 对**没输完的内容照样补零** —— 想敲 336、敲下第一个 `3` 的瞬间
         //   就会变成 `A003`（桌面端直播排品栽过，见 `client-live.js:224` 那段注释）。
         var v = String(t.value || "").replace(/\s+/g, "").toUpperCase();
-        var cc = canonicalCode(v) || v; // 归一不了就保留原文照样记（老板拍的口径）
+        // 裸数字跟「当前编号段」走（2026-11-19 换段机制）：当前段 B 时 356 = B356
+        var cc = canonicalCode(v, API.activePrefix()) || v; // 归一不了就保留原文照样记（老板拍的口径）
         if (t.value !== cc) {
           t.value = cc; // 所见即所存：输 006 当场显示 A006，名称和图立刻出来
         }

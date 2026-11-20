@@ -57,6 +57,13 @@
 .lv-ghead .lv-more:active {
   background: var(--soft);
 }
+/* 「⋯」2026-11-17 晚换成齿轮线条 SVG（老板：三个点也换成设置那个图标）：图形定尺寸、居中 */
+.lv-ghead .lv-more svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  margin: 0 auto;
+}
 /* 「生成这组」：2026-10-18 老板挑的 B 档 —— 纯绿实心、白字、32px（原先是白底绿描边）。
    ⚠️ min-height:0 —— 全局 button 有 min-height:var(--tap)=44px，不写会把这行撑成两层高。 */
 .lv-ghead .lv-gen {

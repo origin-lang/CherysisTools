@@ -24,6 +24,7 @@ import {
   portOf,
   readServerConfig,
   reloadPaths,
+  restartTunnel,
   runAutostart,
   serverConfigPath,
   serverStatusAsync,
@@ -248,6 +249,22 @@ export function tunnelUrlOf(v: unknown): string {
   return m ? `https://${m[1]}.trycloudflare.com${m[2] || ""}` : "";
 }
 
+/**
+ * 扩展自己的版本号，显示在面板最底下那一行灰字里。
+ *
+ * 为什么值得占一行（2026-11-17）：老板反复问「按钮怎么没有」「网址怎么不显示」，
+ * 其中一半是"你看的还是旧面板"（webview 的 html/js 是跟着 vsix 走的，不重载窗口不变）。
+ * 有了这行，一句「面板 v0.0.54 还是 v0.0.55」就能把这种情况排除掉。
+ */
+function extVersion(extDir: string): string {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(extDir, "package.json"), "utf-8"));
+    return String(j?.version || "");
+  } catch {
+    return "";
+  }
+}
+
 async function pushStatus(
   ctx: ToolContext,
   overrideFields?: Record<string, unknown>,
@@ -263,7 +280,14 @@ async function pushStatus(
     running: s.running,
     autostart: s.autostart,
     port: s.port,
-    url: serverUrl(s.cfg),
+    // ⚠️ 用**实际探到的**端口拼地址（s.port），不是配置里写的那个：
+    // 用户可能是拿另一份配置起来的（666 / 667 两份互不相读），
+    // 按配置拼会给出一个根本没人监听的地址 —— 2026-11-17 老板就是这么被误导的。
+    url: serverUrl({ port: s.port }),
+    // 配置端口 ≠ 实际端口时把话说明白（面板拿它替换顶部提示）
+    portNote: s.portNote || null,
+    // 面板底部那行灰字：一眼看出"你看的是哪一版面板"
+    ver: extVersion(extDirOf(ctx)),
     configPath: s.configPath,
     configOk: s.configOk,
     configError: s.configError,
@@ -315,9 +339,19 @@ async function handleStart(ctx: ToolContext): Promise<void> {
 }
 
 async function handleStop(ctx: ToolContext): Promise<void> {
-  const cfg = readServerConfig(serverConfigPath(extDirOf(ctx)));
-  const r = stopWebServer(portOf(cfg));
+  // ⚠️ 停**实际在跑的那个**端口，不是配置里写的那个（2026-11-17）：
+  // 用户可能拿另一份配置起的服务（667），配置里写的是 666 —— 按配置去停，
+  // 结果是"没有进程在监听 666，本来就没跑着"，人按了停止却啥也没停掉。
+  const st = await serverStatusAsync(extDirOf(ctx));
+  const port = st.running ? st.port : portOf(readServerConfig(serverConfigPath(extDirOf(ctx))));
+  const r = stopWebServer(port);
   ctx.log(r.ok ? `✅${r.detail}` : `❌${r.detail}`);
+  if (st.portNote && r.ok) {
+    ctx.log(
+      `ℹ️ 停的是实际在跑的 ${st.portNote.actual} 端口（配置里写的是 ${st.portNote.configured}）。` +
+        "要让两边一致：改面板里的端口再「保存配置」。",
+    );
+  }
 }
 
 async function handleAutostart(ctx: ToolContext, on: boolean): Promise<void> {
@@ -486,8 +520,11 @@ export const webServerTool: ToolDefinition = {
         }
         break;
       }
+      // 复制/打开局域网地址：用**实际探到的**端口（serverStatusAsync 会兜底到 667 这类
+      // 用另一份配置起的实例）。按配置里的 666 拼，复制出来的就是一条没人监听的地址。
       case "copyUrl": {
-        const url = serverUrl(readServerConfig(serverConfigPath(extDirOf(ctx))));
+        const st = await serverStatusAsync(extDirOf(ctx));
+        const url = serverUrl({ port: st.port });
         try {
           await vscode.env.clipboard.writeText(url);
           ctx.log(`✅ 已复制：${url}`);
@@ -497,12 +534,46 @@ export const webServerTool: ToolDefinition = {
         break;
       }
       case "openUrl": {
-        const url = serverUrl(readServerConfig(serverConfigPath(extDirOf(ctx))));
+        const st = await serverStatusAsync(extDirOf(ctx));
+        const url = serverUrl({ port: st.port });
         try {
           await vscode.env.openExternal(vscode.Uri.parse(url));
         } catch (err: any) {
           ctx.log(`❌ 打不开：${err?.message ?? err}`);
         }
+        break;
+      }
+      // 重启外网隧道（2026-11-17）：客户打不开链接时，让服务把 cloudflared 杀掉重起一条。
+      //
+      // 为什么不能在这儿自己 taskkill：隧道进程属于**服务进程**，其中 pid 记在服务那边的
+      // tunnel.meta.json 里，而这个 cacheDir 未必等于面板这份配置里的（配置留空时是
+      // %LOCALAPPDATA% 默认值，服务又可能是用别的 cmd/配置起的）。猜错就是杀错进程。
+      // 所以走服务的接口，让它自己动手 —— 它还顺手清 meta，不然下次启动会接管同一条死隧道。
+      case "tunnelRestart": {
+        const st = await serverStatusAsync(extDirOf(ctx));
+        if (!st.running) {
+          ctx.log("ℹ️ 服务没在跑，也就没有隧道可重启。先点「▶ 启动网页版服务」。");
+          break;
+        }
+        const ok = await restartTunnel(st.port, st.cfg?.token || "");
+        if (!ok) {
+          ctx.log(
+            "⚠️ 服务没回应重启请求 —— 多半是**旧版本**的服务进程还不认这个按钮（服务端要跟着换成新代码）。" +
+              "点「⏹ 停止网页版服务」再「▶ 启动网页版服务」一次就好；实在不行在任务管理器里结束 cloudflared.exe，等半分钟。",
+          );
+        } else {
+          ctx.log("♻️ 已杀掉旧隧道，正在换一条新的 —— 约 5~15 秒后「外网隧道」那行会亮起来并显示新地址。");
+          ctx.log("⚠️ 地址会变：员工/客户手里那条旧链接就此失效，新地址要重新发给他们。");
+          // 别让人对着"正在连接"发呆：4 秒后再抓一次状态（面板自己也会 5 秒轮询一次，
+          // 这里只是让"新地址"更早出现在眼前）。用 setTimeout 是因为 tunnel 连上要等几秒，
+          // 当场再查一定是 starting。
+          setTimeout(() => {
+            void pushStatus(ctx).catch(() => {
+              /* 面板已经关了就算了 */
+            });
+          }, 4000);
+        }
+        await pushStatus(ctx);
         break;
       }
       // 外网地址由前端原样送上来（只有服务自己知道当前是哪一个），但**必须校验形状**：

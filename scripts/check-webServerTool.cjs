@@ -214,6 +214,68 @@ ok(/{ type: "stopCmd" }/.test(clientJs), "client.js 没发 stopCmd（「在终�
 ok(/renderCacheHint\(/.test(clientJs), "client.js 没渲染本机缓存的空值提示（留空=本机默认 这条看不见）");
 ok(/renderCmdList\(/.test(clientJs), "client.js 没列扩展目录里那几个 cmd");
 
+// ---- 9) 重启外网隧道（2026-11-17）----
+// 起因：老板把安装包给了客户，客户反馈"链接偶尔打不开、重启服务也没用"。
+// 病根是 quick tunnel 被 Cloudflare 那头悄悄回收（进程还活着、链接已经死了），
+// 而看门人只判进程活没活、重启服务又会按 meta 接管同一条死隧道。
+// 唯一的解法是杀掉 cloudflared 换一条 —— 客户不会开任务管理器，所以面板上要有这颗按钮。
+// 钉住整条线：按钮在 → 前端发 → 扩展接住 → 送到服务 → 服务端只给本机。
+ok(
+  fragHtml.includes('id="wsTunRestartBtn"'),
+  'fragment.html 缺 id="wsTunRestartBtn"（「重启隧道」那颗按钮不见了）',
+);
+ok(/{ type: "tunnelRestart" }/.test(clientJs), "client.js 没发 tunnelRestart（按钮点了没反应）");
+ok(/case "tunnelRestart"/.test(idxTs), "index.ts 没处理 tunnelRestart 消息（会变成\"未处理的消息\"）");
+ok(/restartTunnel\(/.test(idxTs), "index.ts 没调 restartTunnel（消息接住了但没送到服务）");
+ok(
+  typeof service.restartTunnel === "function",
+  "service.js 里没有 restartTunnel（面板那头会报 not a function）",
+);
+const srvIndexTs = fs.readFileSync(path.join(root, "src", "server", "index.ts"), "utf-8");
+const tunTs = fs.readFileSync(path.join(root, "src", "server", "tunnel.ts"), "utf-8");
+ok(
+  /p === "\/api\/tunnel-restart"/.test(srvIndexTs) && /tunnel\.restart\(\)/.test(srvIndexTs),
+  "服务端没有 /api/tunnel-restart（或者没调 tunnel.restart()）—— 面板那颗按钮会一直报错",
+);
+ok(/restart\(\): void/.test(tunTs), "TunnelHandle 没有 restart()，服务端调不动");
+
+// ---- 10) 面板分块（2026-11-17 老板：「太多弄在一起了」）----
+// 原来启停、手机地址、隧道、两条外网链接、客户访问、配置提示、一键同步、开机自启、
+// 关服务全塞在一张卡里，字号又只在 11~13px 之间浮动 —— 满屏灰字，看不出先后。
+// 现在拆成「服务 / 外网 / 其他」三张卡，配置和长说明收进折叠条。钉住别再合并回去。
+ok(fragHtml.includes('id="netBlock"'), 'fragment.html 缺 id="netBlock"（「外网」那张卡）');
+ok(
+  (fragHtml.match(/<section class="ws-card/g) || []).length >= 3,
+  "服务面板必须拆成多张卡（服务 / 外网 / 其他）—— 别再合并成一张，那正是「太多弄在一起」",
+);
+ok(
+  /<details class="ws-fold" id="foldCfg" open>/.test(fragHtml),
+  "「配置」那条折叠必须默认 open —— 一键同步就在它第一行，收起来等于又把那颗按钮藏了",
+);
+// 2026-11-17 老板：「默认所有（折叠）都展开吧」—— 收起来他会以为里面的东西没了。
+ok(
+  (fragHtml.match(/<details class="ws-fold"[^>]*\bopen\b/g) || []).length === 4,
+  "四条折叠必须**全部**默认展开（配置 / 对一对 / cmd / 踩坑）：收起等于让人以为内容没了",
+);
+// 地址不许被省略号截断（老板：「员工外网地址 客户外网地址 都没展示了」）。
+// 两条外网地址走 .ws-link 两行布局：上行标签+复制，下行整行折行显示完整地址。
+ok(
+  (fragHtml.match(/class="ws-url break"/g) || []).length === 3 &&
+    /\.ws-url\.break\s*\{[^}]*word-break:\s*break-all/.test(fragHtml),
+  "局域网/内部人员/外部客户三条地址必须整行折行显示（.ws-url.break）—— 挤在一行会被截成 https://calculate…，等于没展示",
+);
+// 三颗「在浏览器打开」2026-11-17 撤了：地址本身一直绑着 openUrl/openTunnel，点链接就是打开，
+// 行里只留高频的「复制」。别再把三颗并排按钮加回来。
+ok(
+  !/wsOpenBtn|wsTunnelOpenBtn|wsCatalogOpenBtn/.test(fragHtml + clientJs),
+  "「在浏览器打开」三颗按钮已撤（点地址即可打开），别加回来 —— 一行两颗按钮正是「太挤」的来源",
+);
+// 一键同步：没东西可抄时**也要露出来**（置灰），不许整行藏掉。老板两次问「一键同步去哪了」。
+ok(
+  /btn\.disabled = !hasVs/.test(clientJs),
+  "一键同步在 VS Code 没填路径时必须露出来（置灰+说明），不许整行 display:none —— 藏起来的按钮等于没有",
+);
+
 if (fails.length > 0) {
   console.error("❌ check-webServerTool：");
   for (const f of fails) console.error("   " + f);
