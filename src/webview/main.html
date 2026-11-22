@@ -263,7 +263,29 @@
         holder.replaceChildren(...container.children);
       }
 
+      /**
+       * 切工具 / 换 fragment 之前，先收掉上一工具挂在 body 上的浮层。
+       *
+       * 为什么必须有：工具把全屏浮层挂在 document.body 上（典型 = shopTool 的图库抽屉
+       * #lbBox，position:fixed; inset:0; z-index:50），它**不在 #fragmentContainer 里**，
+       * 切换时的 stash / innerHTML 覆盖都摸不到它 —— 不收的话切到九宫格/批量工具后，
+       * 半透明黑底 + 大图会整块盖在新界面上，看起来就是「两个界面重叠 / UI 被搞混」
+       * （2026-11-21 用户报的问题）。顺手把封面悬浮气泡也收掉。
+       *
+       * 这些收口函数是工具客户端脚本的全局函数（<script> 经典脚本 → window 上），
+       * 没加载过该工具时就是 undefined，用 typeof 兜住；收浮层失败也绝不拦切换。
+       */
+      function teardownToolOverlays() {
+        try {
+          if (typeof closeLightbox === "function") closeLightbox();
+          if (typeof imgTipHide === "function") imgTipHide();
+        } catch (err) {
+          /* 收浮层失败不该拦住切工具 */
+        }
+      }
+
       function switchTool(toolName) {
+        teardownToolOverlays();
         stashCurrentUtility();
         currentToolName = toolName;
         document
@@ -398,6 +420,8 @@
         } else if (msg.type === "autoOpenTool") {
           switchTool(msg.toolName);
         } else if (msg.type === "switchFragment") {
+          // 先收上一工具挂在 body 上的全屏浮层（图库抽屉等），再动 DOM —— 顺序不能反
+          teardownToolOverlays();
           stashCurrentUtility();
           if (msg.toolName) currentToolName = msg.toolName;
           if (utilityTools.has(msg.toolName)) {

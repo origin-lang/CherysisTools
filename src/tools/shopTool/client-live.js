@@ -471,7 +471,10 @@
           lines.push(`第${curGroup}组`);
         }
         const num = (r.group_no - 1) * 9 + r.slot_no;
-        lines.push(`${num}号 ${r.code}`);
+        // 名称列（2026-11-21 老板要的）：只有库里有的编号才走到这（filter 卡过），
+        // 没名字时保持旧行样「N号 编号」，不加尾巴
+        const name = String(stateProduct(r.code)?.name ?? "").trim();
+        lines.push(name ? `${num}号 ${r.code} ${name}` : `${num}号 ${r.code}`);
       }
       return lines.join("\n");
     }

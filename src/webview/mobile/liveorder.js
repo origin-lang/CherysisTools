@@ -60,9 +60,17 @@
     return prefix + String(n).padStart(3, "0");
   }
 
+  /** 进价/售价显示开关（⚙ 设置里切，2026-11-22 老板：「做成两个开关」不想绑死一个）：
+      各存各的 localStorage 键，纯本机显示偏好，不进库不同步 */
+  var COST_KEY = "lo_show_cost";
+  var SALE_KEY = "lo_show_sale";
+
   var state = {
     view: "plan", // plan = 排品表（live.js 的地盘） / order = 点单排款（本文件的地盘）
-    orders: [], // [{code, seq, done, created_at}]（seq 先填先排）
+    orders: [], // [{code, seq, done, qty, created_at}]（seq 先填先排）
+    mode: "code", // 输入模式：code = 编号（现状）/ name = 名称搜索（2026-11-22）
+    showCost: localStorage.getItem(COST_KEY) === "1", // 点单卡片显示进价（默认关）
+    showSale: localStorage.getItem(SALE_KEY) === "1", // 点单卡片显示售价（默认关）
   };
 
   /** 按编号找单子里那一笔 */
@@ -137,7 +145,9 @@
       esc(o.code) +
       '</span><span class="lo-name">' +
       esc(name) +
-      "</span></span>" +
+      "</span>" +
+      (state.showCost || state.showSale ? pricesHtml(o.code) : "") +
+      "</span>" +
       qtyHtml(o) +
       '<span class="lo-x" data-x="' +
       esc(o.code) +
@@ -153,6 +163,82 @@
       return "";
     }
     return '<span class="lo-qty">×' + n + "</span>";
+  }
+
+  /**
+   * 卡片上的价格行（⚙ 设置里开了才显示，2026-11-22）：进/售**各受各的开关管**——
+   * 只开进价就只出「进 ¥45.00」，两个都开才出「进 ¥45.00 · 售 ¥89.00」。
+   * money 自带 ¥，前面别再拼；库里没价（套装/空值）或对应开关没开，那一段就不显示。
+   */
+  function pricesHtml(code) {
+    var p = API.findProductByCode(code);
+    if (!p) {
+      return "";
+    }
+    var parts = [];
+    if (
+      state.showCost &&
+      p.cost_price !== undefined &&
+      p.cost_price !== null &&
+      p.cost_price !== ""
+    ) {
+      parts.push("进 " + esc(API.money(p.cost_price)));
+    }
+    if (
+      state.showSale &&
+      p.sale_price !== undefined &&
+      p.sale_price !== null &&
+      p.sale_price !== ""
+    ) {
+      parts.push("售 " + esc(API.money(p.sale_price)));
+    }
+    return parts.length
+      ? '<span class="lo-prices">' + parts.join(" · ") + "</span>"
+      : "";
+  }
+
+  /**
+   * 开关切换后，已有卡片**就地**补/摘价格行 —— 不整列重绘（重绘 = 所有 <img>
+   * 重新请求 = 整列闪，直播屏的血教训，renderOrders 的注释里钉着同一条）。
+   */
+  function paintPrices() {
+    var list = $("loList");
+    if (!list) {
+      return;
+    }
+    var cards = list.querySelectorAll(".lo-card");
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      var info = card.querySelector(".lo-info");
+      if (!info) {
+        continue;
+      }
+      var old = card.querySelector(".lo-prices");
+      var html =
+        state.showCost || state.showSale
+          ? pricesHtml(card.getAttribute("data-code") || "")
+          : "";
+      if (!html) {
+        if (old) {
+          old.parentNode.removeChild(old);
+        }
+        continue;
+      }
+      if (old) {
+        old.outerHTML = html; // 价格行上没挂监听器，outerHTML 换节点安全
+      } else {
+        info.insertAdjacentHTML("beforeend", html);
+      }
+    }
+  }
+
+  /** ⚙ 设置里开关行的指示胶囊：跟着开关摆「开/关」和颜色 */
+  function paintCfgState(stateElId, on) {
+    var st = $(stateElId);
+    if (st) {
+      st.textContent = on ? "开" : "关";
+      st.classList.toggle("on", on);
+    }
   }
 
   /** 已存在卡片上的徽标就地更新（不重建节点 —— 重建会让封面图重新请求） */
@@ -315,6 +401,161 @@
     }
   }
 
+  // ---------- 编号/名称双模式（2026-11-22） ----------
+  /**
+   * 老板拍板：一个框**不混着猜**——「要么编号要么名称」。两档切开：
+   * code = 编号（现状全保留：空格连输、一次批量提交）；name = 只搜名称，
+   * 实时联想，点卡片**逐个**加入（走同一条 addLiveOrders，重复点 = 累计）。
+   * 切模式清输入框：两边的输入语义不同，残留只会造成「编号被当搜索词」的怪状态。
+   */
+  function setMode(m) {
+    if (state.mode === m) {
+      return;
+    }
+    state.mode = m;
+    var code = m === "code";
+    var inp = $("loInput");
+    var addBtn = $("loAddBtn");
+    var sug = $("loSug");
+    var bCode = $("loModeCode");
+    var bName = $("loModeName");
+    if (bCode) {
+      bCode.classList.toggle("on", code);
+    }
+    if (bName) {
+      bName.classList.toggle("on", !code);
+    }
+    // 名称模式没有「加入」键可点：点卡片就是加，点了就生效
+    if (addBtn) {
+      addBtn.hidden = !code;
+    }
+    if (inp) {
+      inp.value = "";
+      refreshClear(); // 换模式清了框，✕ 也得跟着藏
+      inp.placeholder = code
+        ? "输编号，空格可连输：A351 A353"
+        : "搜名称，点卡片加入";
+      // autocapitalize=characters 是给编号归一用的；搜中文名不需要，摘掉免得捣乱
+      if (code) {
+        inp.setAttribute("autocapitalize", "characters");
+      } else {
+        inp.removeAttribute("autocapitalize");
+      }
+    }
+    if (sug) {
+      sug.hidden = true;
+      sug.innerHTML = "";
+    }
+  }
+
+  /**
+   * 名称搜索（名称模式用，2026-11-22 老板定稿：**只搜名称**，不捎带编号——
+   * 「我搜了名称就是只能搜名称啊，编号只归编号模式管」）。不区分大小写。
+   * 全量商品本地就有（API.allProducts），纯前端过滤、一趟循环、不发请求。
+   * 联想层只露前 20 条——再多就要滚很久，直播时没人翻得过来。
+   */
+  function sugFilter(kw) {
+    var s = String(kw === undefined || kw === null ? "" : kw).trim().toUpperCase();
+    if (!s) {
+      return [];
+    }
+    var all = API.allProducts ? API.allProducts() : [];
+    var out = [];
+    for (var i = 0; i < all.length; i++) {
+      if (String(all[i].name || "").toUpperCase().indexOf(s) !== -1) {
+        out.push(all[i]);
+      }
+    }
+    return out.slice(0, 20);
+  }
+
+  /** 一张联想卡片的 HTML（2026-11-22 按老板要求改成舒展的「表格行」：
+      图 | 编号+名称+价格行 | 已在点单徽标，行高跟点单卡一个级别。
+      ⚠️ 价格排版老板二轮拍板：**跟点单卡片一模一样**——一行绿色「进 ¥26 · 售 ¥36」
+      摆在名称下面，不是右侧竖排（「排版丑死了…顶格了」）。
+      ⚠️ 图片是纯展示；点整卡 = 加入（数据走 data-code） */
+  function sugHtml(p) {
+    var o = orderOf(p.code);
+    var qty = Number(o && o.qty) || 0;
+    var badge = o
+      ? '<span class="lo-sugbadge">' +
+        (qty > 1 ? "已在点单 ×" + qty : "已在点单") +
+        "</span>"
+      : "";
+    var prices = [];
+    if (p.cost_price !== undefined && p.cost_price !== null && p.cost_price !== "") {
+      prices.push("进 " + API.money(p.cost_price));
+    }
+    if (p.sale_price !== undefined && p.sale_price !== null && p.sale_price !== "") {
+      prices.push("售 " + API.money(p.sale_price));
+    }
+    return (
+      '<button class="lo-sugitem" type="button" data-code="' +
+      esc(p.code) +
+      '">' +
+      '<img class="lo-img" src="' +
+      esc(API.imgUrl(p.code)) +
+      '" alt="" loading="lazy" />' +
+      '<span class="lo-info"><span class="lo-code">' +
+      esc(p.code) +
+      '</span><span class="lo-name">' +
+      esc(p.name || "") +
+      "</span>" +
+      (prices.length
+        ? '<span class="lo-sugprices">' + esc(prices.join(" · ")) + "</span>"
+        : "") +
+      "</span>" +
+      '<span class="lo-right">' +
+      badge +
+      "</span>" +
+      "</button>"
+    );
+  }
+
+  /** 输入框打字 → 刷联想层。空词收层；没搜到也要给一句人话，别装死 */
+  function refreshSug() {
+    var inp = $("loInput");
+    var sug = $("loSug");
+    if (!inp || !sug || state.mode !== "name") {
+      return;
+    }
+    var kw = String(inp.value || "");
+    if (!kw.trim()) {
+      sug.hidden = true;
+      sug.innerHTML = "";
+      return;
+    }
+    var list = sugFilter(kw);
+    sug.innerHTML = list.length
+      ? list.map(sugHtml).join("")
+      : '<p class="lo-sugempty">没搜到，换个词试试</p>';
+    sug.hidden = false;
+  }
+
+  /**
+   * 一键清空 ✕（2026-11-22 老板要的）：有字才露，点了清空、键盘不收——
+   * 搜名字经常打一半重打，一个字一个字退格太磨人。两个模式共用这颗钮。
+   */
+  function refreshClear() {
+    var inp = $("loInput");
+    var clearBtn = $("loClear");
+    if (!inp || !clearBtn) {
+      return;
+    }
+    clearBtn.hidden = !String(inp.value || "");
+  }
+
+  function clearInput() {
+    var inp = $("loInput");
+    if (!inp) {
+      return;
+    }
+    inp.value = "";
+    refreshClear();
+    refreshSug(); // 名称模式下顺手把联想层收了（空词它会自己藏）
+    inp.focus(); // 键盘不收，接着打
+  }
+
   // ---------- 设置子页面（⚙ 点单视图开的那个；2026-11-17 老板：要像排品表那样弹子页面，
   //             清空由他自己点，以后还可能加功能）----------
   function openCfg() {
@@ -356,9 +597,59 @@
       inp.addEventListener("keydown", function (e) {
         if (e.key === "Enter") {
           e.preventDefault();
+          if (state.mode === "name") {
+            // 名称模式回车不提交（防误触把搜索词当编号）：加东西只认点卡片
+            inp.blur(); // 收键盘，别让整屏被顶着上下跳
+            return;
+          }
           add();
           inp.blur(); // 收键盘，别让整屏被顶着上下跳
         }
+      });
+      // 名称模式：打字实时刷联想层；✕（一键清空）两个模式都跟着有没有字走
+      inp.addEventListener("input", function () {
+        refreshClear();
+        refreshSug();
+      });
+    }
+
+    // 一键清空 ✕：点了清空、键盘不收（focus 回输入框），接着打
+    var clearBtn = $("loClear");
+    if (clearBtn) {
+      clearBtn.onclick = clearInput;
+    }
+
+    // 编号/名称双模式切换（2026-11-22）
+    var bCode = $("loModeCode");
+    var bName = $("loModeName");
+    if (bCode) {
+      bCode.onclick = function () {
+        setMode("code");
+      };
+    }
+    if (bName) {
+      bName.onclick = function () {
+        setMode("name");
+      };
+    }
+
+    // 联想卡片：点 = 立即单独加入。走 addLiveOrders 同一条路：
+    // 重复点 = 累计（跟输编号重复加同口径），提示由 liveOrderBulkResult 统一说。
+    // 输入框不动——搜索词留着，还能接着改、接着点下一张。
+    var sug = $("loSug");
+    if (sug) {
+      sug.addEventListener("click", function (e) {
+        var item = e.target.closest(".lo-sugitem");
+        if (!item) {
+          return;
+        }
+        var code = item.getAttribute("data-code");
+        if (!code) {
+          return;
+        }
+        API.invoke("addLiveOrders", { codes: [code] }).catch(function (err) {
+          API.toast("没加进去：" + ((err && err.message) || err), true);
+        });
       });
     }
 
@@ -430,6 +721,29 @@
       };
     }
 
+    // 进价/售价两个独立开关（2026-11-22 老板：「不想做一个开关」）：点一下切，
+    // 指示胶囊跟着翻，已有卡片就地补/摘价格行（两行合在一个 .lo-prices 里，谁开着显示谁）
+    var cfgCost = $("loCfgCost");
+    if (cfgCost) {
+      paintCfgState("loCfgCostState", state.showCost); // 初次摆一次（记住上次的选择）
+      cfgCost.onclick = function () {
+        state.showCost = !state.showCost;
+        localStorage.setItem(COST_KEY, state.showCost ? "1" : "0");
+        paintCfgState("loCfgCostState", state.showCost);
+        paintPrices();
+      };
+    }
+    var cfgSale = $("loCfgSale");
+    if (cfgSale) {
+      paintCfgState("loCfgSaleState", state.showSale);
+      cfgSale.onclick = function () {
+        state.showSale = !state.showSale;
+        localStorage.setItem(SALE_KEY, state.showSale ? "1" : "0");
+        paintCfgState("loCfgSaleState", state.showSale);
+        paintPrices();
+      };
+    }
+
     // 批量加入的汇总回执（空格连输多个编号）：**一条说清**，别一个个弹
     API.on("liveOrderBulkResult", function (m) {
       if (!m) {
@@ -461,11 +775,13 @@
         msgs.push("格式不对：" + bad.join(" "));
       }
       API.toast(msgs.join("；") || "没加上", !got || !!(missing.length || bad.length));
-      // 有加上的就清输入框；全失败就留着让他改（别把刚打的编号也吃了）
-      if (got) {
+      // 有加上的就清输入框；全失败就留着让他改（别把刚打的编号也吃了）。
+      // ⚠️ 只清编号模式：名称模式输入框里是搜索词，加了还要接着搜/接着点
+      if (got && state.mode === "code") {
         var box = $("loInput");
         if (box) {
           box.value = "";
+          refreshClear();
         }
       }
     });
@@ -473,9 +789,12 @@
     // 单条加入的回执：新页面已经全走批量那条，这里留着是给**还没刷新的旧页面**兜底
     API.on("liveOrderResult", function (m) {
       if (m && m.ok) {
-        var box = $("loInput");
-        if (box) {
-          box.value = "";
+        if (state.mode === "code") {
+          var box2 = $("loInput");
+          if (box2) {
+            box2.value = "";
+            refreshClear();
+          }
         }
         // 同一编号再点一次 = 累计（老板要的"急迫性"）：明确说现在累计到几次
         if (m.reactivated) {

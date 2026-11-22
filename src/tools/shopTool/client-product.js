@@ -717,6 +717,7 @@ function openLightbox(product) {
   state.lbBase = null;
   state.lbDragged = false;
   state.lbImagesLoaded = false;
+  state.lbShow = false; // 当前页签：false=卖家图 / true=买家秀
   state.lbNames = [];
   // 缓存键是 `${code}:${文件名}`，同一商品内复用是安全的（文件名变了就是另一张图，
   // 不存在「序号被复用」那种张冠李戴）。但别的商品的条目留着纯占内存（一张图转成
@@ -734,6 +735,7 @@ function openLightbox(product) {
           <div class="lb-head">
             <span><b>${esc(product.code)}</b> ${esc(product.name)} <span class="muted" style="color:#aaa">（${esc(displayGrade(product))}・售价 ¥${money(product.sale_price)}）</span></span>
             <span style="display:flex;gap:8px;align-items:center">
+              <span class="lb-tabs" id="lbTabs"><button id="lbTabSell" class="on" type="button">卖家图</button><button id="lbTabShow" type="button">买家秀</button></span>
               <button id="lbCopy">📋 复制完整名称</button>
               <button id="lbUpload">🖼 上传图片</button>
               <button id="lbClearImg" class="btn-danger">清空图片夹</button>
@@ -746,6 +748,33 @@ function openLightbox(product) {
           <div class="thumbs" id="lbThumbs"><span class="muted" style="color:#aaa">图片加载中…</span></div>`;
   const stage = lb.querySelector("#lbStage");
   const big = lb.querySelector("#lbBig");
+  const thumbsEl = lb.querySelector("#lbThumbs");
+  const lbClearImg = lb.querySelector("#lbClearImg");
+  // 图库抽屉页签切换：卖家图 ↔ 买家秀。换模式 = 换一个图册，
+  // 序号/缩放基准/清单全部作废，防止卖家图的序号和缩放串到买家秀上。
+  const setLbMode = (show) => {
+    if (state.lbShow === show) {
+      return;
+    }
+    state.lbShow = show;
+    state.lbIdx = 0;
+    state.lbZoom = 1;
+    state.lbBase = null;
+    state.lbImagesLoaded = false;
+    state.lbNames = [];
+    lb.querySelector("#lbTabSell").classList.toggle("on", !show);
+    lb.querySelector("#lbTabShow").classList.toggle("on", show);
+    // 「清空图片夹」只在卖家图页签给：后端清的是整个商品夹（连买家秀子夹一起），
+    // 买家秀页签下放这个按钮，用户会以为只清买家秀、实际把卖家图也端了。
+    // 买家秀删图走右键菜单，够用。
+    lbClearImg.hidden = show;
+    big.removeAttribute("src");
+    big.style.display = "none";
+    thumbsEl.innerHTML = `<span class="muted" style="color:#aaa">图片加载中…</span>`;
+    post({ type: "getImages", code: product.code, target: show ? "show" : "" });
+  };
+  lb.querySelector("#lbTabSell").onclick = () => setLbMode(false);
+  lb.querySelector("#lbTabShow").onclick = () => setLbMode(true);
   lb.addEventListener("click", (e) => {
     // 拖动平移结束时浏览器照样补一个 click，不挡掉的话平移一下灯箱就关了
     if (state.lbDragged) {
@@ -854,7 +883,8 @@ function openLightbox(product) {
   lb.querySelector("#lbClose").onclick = closeLightbox;
   lb.querySelector("#lbCopy").onclick = () => copyText(fullName(product));
   lb.querySelector("#lbUpload").onclick = () =>
-    post({ type: "uploadImages", code: product.code });
+    // 上传跟着当前页签走：切在买家秀就传进买家秀子夹
+    post({ type: "uploadImages", code: product.code, target: state.lbShow ? "show" : "" });
   lb.querySelector("#lbClearImg").onclick = async () => {
     if (
       await confirmBox(
@@ -885,6 +915,9 @@ function closeLightbox() {
   // 拿它去找商品，imagesLoaded / fullImageLoaded 也会误以为灯箱还开着，
   // 往一个没人看的 state 上写，下次开别的商品时那份陈旧数据就成了串味的来源
   state.lbCode = null;
+  // 同理：lbShow 残留 true 的话，关掉灯箱后往商品行粘贴/拖图会带着 target="show"，
+  // 卖家图粘进买家秀子夹里去。开灯箱时 openLightbox 会复位，这里兜住「关了再粘」。
+  state.lbShow = false;
 }
 
 function filterSig(list) {
@@ -1165,8 +1198,8 @@ function renderListBody(list) {
       const low = lowStock(p);
       const coverData = state.coverCache[p.code] || "";
       const cover = coverData
-        ? `<img class="thumb" data-p-act="img" data-id="${p.id}" src="${coverData}" title="查看大图 · 可拖入或粘贴图片到此" />`
-        : `<span class="thumb placeholder" data-p-act="img" data-id="${p.id}" title="查看大图 · 可拖入或粘贴图片到此">无图</span>`;
+        ? `<img class="thumb" data-p-act="img" data-id="${p.id}" src="${coverData}" />`
+        : `<span class="thumb placeholder" data-p-act="img" data-id="${p.id}">无图</span>`;
       const starred = state.liveStars && state.liveStars.has(p.code);
       const tds = [];
       const isSelected = state.selectedProducts.has(p.id);
@@ -1252,7 +1285,9 @@ function renderListBody(list) {
               <button class="mini-btn btn-danger" data-p-act="del" data-id="${p.id}" title="删除(含记录)">🗑</button>
             </td>`);
       }
-      return `<tr class="${off ? "off " : ""}${low ? "lowstock " : ""}" data-id="${p.id}">${tds.join("")}</tr>`;
+      // 勾选的行整行淡绿（tr.sel，跟每日销售表同款）：直观看出选了谁，
+      // 不然只有第一列一个勾选态，扫一眼不知道选了哪些（2026-11-21 老板）
+      return `<tr class="${off ? "off " : ""}${low ? "lowstock " : ""}${isSelected ? "sel" : ""}" data-id="${p.id}">${tds.join("")}</tr>`;
     })
     .join("");
   const selectedCount = state.selectedProducts.size;
@@ -1869,6 +1904,12 @@ function bindBatchOps() {
         state.selectedProducts.add(id);
       } else {
         state.selectedProducts.delete(id);
+      }
+      // 单个勾选不重画（updateSelectionUI 不碰行），行高亮原地同步：
+      // class 跟着勾选态走，跟每日销售表的勾选行同一套淡绿
+      const tr = cb.closest("tr");
+      if (tr) {
+        tr.classList.toggle("sel", cb.checked);
       }
       updateSelectionUI();
     };
@@ -2888,8 +2929,8 @@ function renderGallery(list) {
             // 以前整卡就一个 act、id 挂在卡上，现在分家了就得各自带上。
             // 拖入图片 / 右键封面仍认整张卡片（见 COVER_TARGET）。
             const cover = coverData
-              ? `<img data-p-act="img" data-id="${p.id}" src="${coverData}" title="点击看大图 · 可拖入或粘贴图片到此" />`
-              : `<div class="ph" data-p-act="img" data-id="${p.id}" title="点击看大图（这里也能拖入或粘贴图片）">暂无图片</div>`;
+              ? `<img data-p-act="img" data-id="${p.id}" src="${coverData}" />`
+              : `<div class="ph" data-p-act="img" data-id="${p.id}">暂无图片</div>`;
             return `<div class="card ${off ? "off" : ""}" data-p-act="edit" data-id="${p.id}" title="点击打开详情 / 编辑">
                   <button class="star ${starred ? "on" : ""}" data-s-act="toggle" data-code="${esc(p.code)}" data-id="${p.id}" title="${starred ? "取消星标" : "标记星标（直播排品备选同用）"}">${starred ? "★" : "☆"}</button>
                   <span class="card-badge ${off ? "off" : ""}">${off ? "已下架" : p.code}</span>
@@ -5214,7 +5255,8 @@ function onImagePasteCapture(e) {
   }
   filesToImageItems(files).then((items) => {
     if (items.length) {
-      post({ type: "receiveImageData", code: product.code, items });
+      // 灯箱切在买家秀页签时，粘贴进来的图进买家秀子夹
+      post({ type: "receiveImageData", code: product.code, items, target: state.lbShow ? "show" : "" });
     } else {
       toast("剪贴板里未检测到图片");
     }
@@ -5306,7 +5348,8 @@ function onImageDrop(e) {
   e.stopPropagation();
   filesToImageItems(collectFiles(e.dataTransfer)).then((items) => {
     if (items.length) {
-      post({ type: "receiveImageData", code: product.code, items });
+      // 同粘贴：买家秀页签下拖进来的图落买家秀子夹
+      post({ type: "receiveImageData", code: product.code, items, target: state.lbShow ? "show" : "" });
     } else {
       toast("未检测到图片文件");
     }
@@ -5318,6 +5361,107 @@ function clearImgDropHover() {
   document
     .querySelectorAll(".img-drop-hover")
     .forEach((el) => el.classList.remove("img-drop-hover"));
+}
+
+// ===== 封面悬浮气泡：卖家图/买家秀张数（2026-11-21）=====
+// 悬浮 250ms 才出（防扫过表格时闪泡）；张数走 getImageCounts 按编号现查，
+// 缓存在 state.imgCounts，本机传/删图由 imagesLoaded 就地改 —— 同一个编号
+// 悬浮第二次零请求。原生 title 提示已从缩略图上摘掉（两套气泡会打架），
+// 拖入/粘贴的提示并进气泡第二行。
+var imgTipEl = null;
+var imgTipTimer = 0;
+var imgTipHover = null; // {code, el} 当前悬浮的是哪个缩略图
+
+function imgTipEnsure() {
+  if (!imgTipEl) {
+    imgTipEl = document.createElement("div");
+    imgTipEl.id = "imgCountTip";
+    imgTipEl.hidden = true;
+    document.body.appendChild(imgTipEl);
+  }
+  return imgTipEl;
+}
+
+// 画内容。counts 没回来前张数摆 "…"，imageCountsLoaded 一到就地翻新。
+// client-main.js 的 imagesLoaded / imageCountsLoaded 都会调这里（typeof 守卫）
+function imgTipRender() {
+  if (!imgTipEl || imgTipEl.hidden || !imgTipHover) {
+    return;
+  }
+  const c = (state.imgCounts || {})[imgTipHover.code];
+  const n = (v) => (typeof v === "number" ? v : "…");
+  imgTipEl.innerHTML =
+    `<div class="tip-counts">卖家图 <b>${n(c && c.imgs)}</b> 张　买家秀 <b>${n(c && c.show)}</b> 张</div>` +
+    `<div class="tip-hint">点击看大图 · 可拖入或粘贴图片</div>`;
+}
+
+function imgTipHide() {
+  clearTimeout(imgTipTimer);
+  imgTipTimer = 0;
+  imgTipHover = null;
+  if (imgTipEl) {
+    imgTipEl.hidden = true;
+  }
+}
+
+function onImgTipOver(e) {
+  const t = e.target.closest
+    ? e.target.closest(
+        "#productListView [data-p-act='img'], #productGalleryView [data-p-act='img']",
+      )
+    : null;
+  if (!t || (imgTipHover && imgTipHover.el === t)) {
+    return;
+  }
+  imgTipHide(); // 换了缩略图：旧气泡收掉、计时重摆
+  imgTipTimer = setTimeout(() => {
+    // 250ms 后缩略图可能已经不在文档里（翻页/重画），查一下再摆
+    const product = state.products.find((x) => x.id === Number(t.dataset.id));
+    if (!product || !t.isConnected) {
+      return;
+    }
+    imgTipHover = { code: product.code, el: t };
+    const el = imgTipEnsure();
+    el.hidden = false;
+    imgTipRender();
+    // 定位：缩略图正上方居中；顶上放不下翻到下面，横向收进视口
+    el.style.left = "0px";
+    el.style.top = "0px";
+    const r = t.getBoundingClientRect();
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let x = r.left + r.width / 2 - w / 2;
+    x = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+    let y = r.top - h - 8;
+    if (y < 8) {
+      y = r.bottom + 8;
+    }
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    // 缓存里没有这个编号才发请求；有就直接用（imagesLoaded 会保持它新鲜）
+    if (!(state.imgCounts || {})[product.code]) {
+      post({ type: "getImageCounts", codes: [product.code] });
+    }
+  }, 250);
+}
+
+function onImgTipOut(e) {
+  if (!imgTipHover) {
+    return;
+  }
+  const t = e.target.closest
+    ? e.target.closest(
+        "#productListView [data-p-act='img'], #productGalleryView [data-p-act='img']",
+      )
+    : null;
+  if (!t || t !== imgTipHover.el) {
+    return;
+  }
+  // 移到缩略图自己的子节点上不算离开（现在这俩都没有子节点，防御性留着）
+  if (e.relatedTarget && t.contains(e.relatedTarget)) {
+    return;
+  }
+  imgTipHide();
 }
 
 // document 级捕获监听覆盖列表/宫格/灯箱，切走再切回会累积，先解绑旧的再绑新的
@@ -5336,6 +5480,9 @@ function bindImageDropPaste() {
       shopImageBindings.dragstart,
       true,
     );
+    document.removeEventListener("mouseover", shopImageBindings.tipover);
+    document.removeEventListener("mouseout", shopImageBindings.tipout);
+    window.removeEventListener("scroll", shopImageBindings.tipscroll, true);
   }
   shopImageBindings = {
     paste: onImagePasteCapture,
@@ -5343,12 +5490,19 @@ function bindImageDropPaste() {
     dragover: onImageDragOver,
     drop: onImageDrop,
     dragstart: onInternalImgDragStart,
+    tipover: onImgTipOver,
+    tipout: onImgTipOut,
+    // 表格滚动时缩略图跟着走了，气泡还钉在原地就是错觉 —— 任何滚动先收掉
+    tipscroll: imgTipHide,
   };
   document.addEventListener("paste", shopImageBindings.paste, true);
   document.addEventListener("dragleave", shopImageBindings.dragleave, true);
   document.addEventListener("dragover", shopImageBindings.dragover, true);
   document.addEventListener("drop", shopImageBindings.drop, true);
   document.addEventListener("dragstart", shopImageBindings.dragstart, true);
+  document.addEventListener("mouseover", shopImageBindings.tipover);
+  document.addEventListener("mouseout", shopImageBindings.tipout);
+  window.addEventListener("scroll", shopImageBindings.tipscroll, true);
 }
 
 function onProductAct(e) {

@@ -895,7 +895,7 @@ function runExternalRefresh() {
   // 别人把这个商品的图删光之后，列表自己变了、抽屉里那几张还挂在那儿 ——
   // 看着就像"手机删了图，这边没反应"。开着的抽屉重读一次，只动图片、不碰用户正在填的表单。
   if (state.lbCode) {
-    post({ type: "getImages", code: state.lbCode });
+    post({ type: "getImages", code: state.lbCode, target: state.lbShow ? "show" : "" });
   }
 }
 
@@ -1090,6 +1090,12 @@ function onMessage(msg) {
     case "orderStatResult": {
       if (typeof ostOnResult === "function") {
         ostOnResult(msg);
+      }
+      break;
+    }
+    case "orderStatTry": {
+      if (typeof ostOnTry === "function") {
+        ostOnTry(msg);
       }
       break;
     }
@@ -1347,7 +1353,8 @@ function onMessage(msg) {
     case "imagesLoaded": {
       // 本机刚传 / 删过图，这一格的张数直接按回包的张数改 —— 不必为一张图重扫整个库。
       // 只在已经统计过时改：没统计过就没有这份缓存，别半路塞几个编号进去（会变成半个真相）。
-      if (state.imgStatsLoaded) {
+      // 买家秀不计入：imgStats 统计的是卖家图张数（后端 readdir 不递归，口径一致）
+      if (!msg.show && state.imgStatsLoaded) {
         const n = Array.isArray(msg.images) ? msg.images.length : 0;
         // 只在张数真的变了才动界面（打开大图也会回这条，那时数目没变，不该白重画一遍）
         if (state.imgStats[msg.code] !== n) {
@@ -1362,10 +1369,29 @@ function onMessage(msg) {
           }
         }
       }
-      if (msg.images && msg.images.length) {
+      // 封面永远取自卖家图夹：买家秀首张绝不能顶上去
+      if (!msg.show && msg.images && msg.images.length) {
         state.coverCache[msg.code] = msg.images[0];
       }
+      // 悬浮气泡的张数缓存就地跟着改：传/删图后数字不撒谎。
+      // 键不在缓存 = 这个编号从没被悬浮过，不用管
+      if (state.imgCounts && state.imgCounts[msg.code]) {
+        const c = state.imgCounts[msg.code];
+        if (msg.show) {
+          c.show = msg.images.length;
+        } else {
+          c.imgs = msg.images.length;
+        }
+        if (typeof imgTipRender === "function") {
+          imgTipRender(); // 气泡正开着的话数字当场翻新
+        }
+      }
       if (state.lbCode !== msg.code) {
+        break;
+      }
+      // 模式对不上 = 切页签之前发出的旧回包（后端两个模式的请求可能都在途），
+      // 吃进来会把卖家图的清单摆到买家秀页签下
+      if (!!msg.show !== !!state.lbShow) {
         break;
       }
       // 标记「图册清单已到」：黑区右键要靠它区分「还在加载」和「真没有」
@@ -1377,7 +1403,9 @@ function onMessage(msg) {
       }
       if (!msg.images.length) {
         state.lbNames = [];
-        thumbs.innerHTML = `<span class="muted" style="color:#bbb">（无图片：把图放到「图片根目录/${esc(msg.code)}」文件夹，或点「🖼 上传图片」）</span>`;
+        thumbs.innerHTML = msg.show
+          ? `<span class="muted" style="color:#bbb">（还没有买家秀：点「🖼 上传图片」添加，或直接把图拖进来）</span>`
+          : `<span class="muted" style="color:#bbb">（无图片：把图放到「图片根目录/${esc(msg.code)}」文件夹，或点「🖼 上传图片」）</span>`;
         big.style.display = "none";
         return;
       }
@@ -1391,16 +1419,22 @@ function onMessage(msg) {
       // 键用文件名而不是序号：删掉第 1 张后第 2 张顶到序号 0，用序号做键的话这里会命中
       // 「刚被删掉那张」的 base64 —— 大图停在已删除的图上，而缩略图条是重建的、排版看着对的。
       // 键不中的代价只是重新取一次原图，键错中的代价是显示错图，所以宁可多取。
-      const key = `${msg.code}:${state.lbNames[idx]}`;
+      const key = lbCacheKey(msg.code, state.lbNames[idx], msg.show);
       // lbFullCache 只存 base64（来自兜底/复制通道）；显示优先走 URI，不必也不该缓存
       const cached = state.lbFullCache[key];
       if (cached) {
         big.onerror = null;
         big.src = cached;
       } else if (idx === 0 && msg.big0Uri) {
-        setLightboxBig(big, msg.code, state.lbNames[0], msg.big0Uri);
+        setLightboxBig(big, msg.code, state.lbNames[0], msg.big0Uri, msg.show);
       } else {
-        post({ type: "getFullImage", code: msg.code, index: idx, name: state.lbNames[idx] });
+        post({
+          type: "getFullImage",
+          code: msg.code,
+          index: idx,
+          name: state.lbNames[idx],
+          target: msg.show ? "show" : "",
+        });
       }
       thumbs.innerHTML = msg.images
         .map(
@@ -1413,7 +1447,7 @@ function onMessage(msg) {
           const idx = Number(img.dataset.i);
           const name = state.lbNames[idx];
           state.lbIdx = idx;
-          const key = `${msg.code}:${name}`;
+          const key = lbCacheKey(msg.code, name, msg.show);
           resetLbZoom();
           thumbs
             .querySelectorAll("img")
@@ -1424,7 +1458,13 @@ function onMessage(msg) {
             big.onerror = null;
             big.src = cached;
           } else {
-            post({ type: "getFullImage", code: msg.code, index: idx, name });
+            post({
+              type: "getFullImage",
+              code: msg.code,
+              index: idx,
+              name,
+              target: msg.show ? "show" : "",
+            });
           }
         };
         img.oncontextmenu = (e) => {
@@ -1442,8 +1482,20 @@ function onMessage(msg) {
       };
       break;
     }
+    case "imageCountsLoaded": {
+      // 封面悬浮气泡的张数：合并进缓存（后端只回这次问的编号），气泡开着就当场翻新
+      state.imgCounts = Object.assign({}, state.imgCounts, msg.counts || {});
+      if (typeof imgTipRender === "function") {
+        imgTipRender();
+      }
+      break;
+    }
     case "fullImageLoaded": {
       if (state.lbCode !== msg.code) {
+        break;
+      }
+      // 同 imagesLoaded：切页签前发出的旧回包不能画到现在的页签上
+      if (!!msg.show !== !!state.lbShow) {
         break;
       }
       const big = document.getElementById("lbBig");
@@ -1453,7 +1505,7 @@ function onMessage(msg) {
       // base64 通道：兜底显示 + 右键复制的实际来源，存进 lbFullCache 供本次会话复用
       if (msg.data) {
         // 键用文件名（后端回带的 name），不是序号
-        const key = `${msg.code}:${msg.name || msg.index}`;
+        const key = lbCacheKey(msg.code, msg.name || msg.index, msg.show);
         state.lbFullCache[key] = msg.data;
         if (state.lbIdx === msg.index) {
           big.onerror = null;
@@ -1469,7 +1521,7 @@ function onMessage(msg) {
       }
       // URI 通道：默认显示路径；加载失败由 setLightboxBig 的 onerror 回退
       if (msg.uri && state.lbIdx === msg.index) {
-        setLightboxBig(big, msg.code, msg.name, msg.uri);
+        setLightboxBig(big, msg.code, msg.name, msg.uri, msg.show);
       }
       break;
     }
@@ -1510,10 +1562,17 @@ function patchCoverRow(code, data) {
   return true;
 }
 
+// 图库缓存键：卖家图和买家秀是两个夹子，命名却是同一套（都是 编号_时间戳.jpg），
+// 键里必须带上模式，否则买家秀会命中卖家图那张的 base64 缓存
+function lbCacheKey(code, name, show) {
+  return `${code}:${show ? "s" : "m"}:${name}`;
+}
+
 // 大图显示：优先用后端给的 webview 资源 URI（0 拷贝、100% 原图）。
 // 加载不出来时（图片目录不在面板的 localResourceRoots 白名单里，或 UNC 路径加载不出）
 // onerror 自动回退请求 base64 通道；重设 src 前先摘掉 handler，否则兜底再失败会无限打转。
-function setLightboxBig(big, code, name, uri) {
+// show=当前页签是不是买家秀：兜底请求要把 target 带上，否则会回退到卖家图那张去
+function setLightboxBig(big, code, name, uri, show) {
   if (!uri) {
     big.onerror = null;
     big.src = "";
@@ -1521,7 +1580,7 @@ function setLightboxBig(big, code, name, uri) {
   }
   big.onerror = () => {
     big.onerror = null;
-    post({ type: "getFullImage", code, name, base64: true });
+    post({ type: "getFullImage", code, name, base64: true, target: show ? "show" : "" });
   };
   big.src = uri;
 }
@@ -1529,7 +1588,9 @@ function setLightboxBig(big, code, name, uri) {
 function openLightboxMenu(e, code, idx) {
   // 这张图叫什么：后端下发的文件名才是身份，序号只是「当前选中第几张」
   const name = state.lbNames[idx] ?? String(idx);
-  const key = `${code}:${name}`;
+  // 菜单弹出后页面被挡住、页签切不了，state.lbShow 在 run() 里读是安全的
+  const show = !!state.lbShow;
+  const key = lbCacheKey(code, name, show);
   // 复制只能吃 data URL。base64 不在 cache 里就置灰——**不** arm 什么「载入后自动复制」：
   // 用户只是弹了个菜单，凭什么往剪贴板塞东西。
   const copyItem = {
@@ -1572,8 +1633,9 @@ function openLightboxMenu(e, code, idx) {
             // 摘掉 DOM 不等于句柄立刻释放，给浏览器一帧
             requestAnimationFrame(() => {
               // 按名字删而不是按序号：关抽屉到请求发出之间，夹子里的文件可能被别人动过，
-              // 序号已经指到别的文件上，那样会删掉用户没点的那张
-              post({ type: "deleteImageFile", code, index: idx, name });
+              // 序号已经指到别的文件上，那样会删掉用户没点的那张。
+              // target 跟着当前页签走：买家秀页签删的是子夹里那张
+              post({ type: "deleteImageFile", code, index: idx, name, target: show ? "show" : "" });
             });
           },
         );
@@ -1581,7 +1643,7 @@ function openLightboxMenu(e, code, idx) {
     },
     {
       label: "📂 打开图片文件夹",
-      run: () => post({ type: "openImageFile", code }),
+      run: () => post({ type: "openImageFile", code, target: show ? "show" : "" }),
     },
   ];
   // 记住是哪张图的菜单：图载入完只有对得上这张才去点亮那一项
@@ -1593,7 +1655,14 @@ function openLightboxMenu(e, code, idx) {
   } else {
     // 预热 cache（**不复制**）。少了这一步首次右键必然是灰的，
     // 用户只能关掉菜单再右键一次，很别扭。
-    post({ type: "getFullImage", code, index: idx, name, base64: true });
+    post({
+      type: "getFullImage",
+      code,
+      index: idx,
+      name,
+      base64: true,
+      target: state.lbShow ? "show" : "",
+    });
   }
 }
 
@@ -1636,7 +1705,10 @@ function openCurrentLightboxMenu(e) {
     // 「打开图片文件夹」照旧给——空状态下这是唯一还能往下走的一步：文件夹可能存在
     // （只是空的），也可能还没建（后端对后者会 reveal 图片根目录）
     showImageCtxMenu(e.clientX, e.clientY, [
-      { label: "📂 打开图片文件夹", run: () => post({ type: "openImageFile", code }) },
+      {
+        label: "📂 打开图片文件夹",
+        run: () => post({ type: "openImageFile", code, target: state.lbShow ? "show" : "" }),
+      },
     ]);
     return;
   }

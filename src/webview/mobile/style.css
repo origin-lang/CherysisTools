@@ -157,8 +157,7 @@ button .ico {
   .tbl td.open:hover {
     background: rgba(35, 168, 132, 0.08);
   }
-  .grid .card:hover,
-  .thumbw:hover {
+  .grid .card:hover {
     border-color: var(--muted);
   }
 }
@@ -1583,11 +1582,51 @@ input.bad {
   font-size: 13px;
   line-height: 1.7;
 }
-.strip {
-  display: flex;
-  gap: var(--gap);
-  overflow-x: auto;
-  padding-bottom: 10px;
+/* ===== 详情页缩略图条整个撤了（2026-11-21 老板：丑丑的）=====
+   封面自己就是翻图器：左滑右滑切换（手势在 app.js #dCover），滑完闪 #dCoverPos 的 x/N。
+   .thumbw 现在只剩**新建页那排本地照片**在用（renderNewShots 的格 + ✕）。 */
+.thumbw {
+  position: relative;
+  flex: none;
+  line-height: 0;
+}
+/* 买家秀角标：叠在封面右下角的悬浮胶囊，半透明黑底白字压在图上不抢封面。
+   骨架在 #dCoverWrap 里（封面 innerHTML 重画冲不掉），文字由 renderShowBadge 更新。 */
+.showbadge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  border: none;
+  min-height: 0;
+  z-index: 2;
+}
+/* 封面滑切时的「2 / 4」：顶部中央，跟灯箱 viewer-pos 同一观感；滑一下才出现，1.2s 收掉 */
+.cover-pos {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  z-index: 2;
+  pointer-events: none; /* 纯数字，别把手势/点击接走 */
+}
+/* 封面横滑手势：pan-y = 竖向滑动仍归页面滚动，横向交给 app.js 的 touchend 判定。
+   不写这条的话部分浏览器会把横滑也当滚动尝试，翻图时好时坏。 */
+#dCover {
+  touch-action: pan-y;
 }
 /* ===== 新建页：普通/套装**页内开关已整个撤掉**（2026-10-26 晚）。
    类型改成点「＋」时先弹一次选择（#newKindSheet，样式复用 .sheetbg/.sheet + .p-opt），
@@ -1611,33 +1650,6 @@ input.bad {
   background: transparent;
   color: inherit;
   font-size: 11px;
-}
-/* 单图 / 无图时缩略条是空的（`innerHTML = ""`）：它自己带 10px 下内边距，
-   不收起来就会在封面和页签之间留一条看不见的空档。 */
-.strip:empty {
-  display: none;
-}
-/* 缩略图条的每一格（类名避开 .thumb —— 画册卡片那张图已经是 .thumb） */
-.thumbw {
-  position: relative; /* × 相对缩略图定位 */
-  flex: none;
-  line-height: 0;
-}
-.strip img {
-  width: 56px;
-  height: 56px;
-  object-fit: cover;
-  border-radius: 8px;
-  border: 2px solid transparent;
-  opacity: 0.6;
-  flex: none;
-  cursor: pointer;
-}
-/* 当前显示的那张：绿描边 + 不透明。缩略图条的职责是**选封面**（点一下换上面那张大的），
-   要看大图点封面进灯箱 —— 得让人一眼看出上面那张是哪一张。 */
-.strip img.on {
-  border-color: var(--brand);
-  opacity: 1;
 }
 /* 缩略图右上角 ×：手指能点到的最小尺寸（28px），半透明底保证浅色图上也看得见 */
 .thumb-x {
@@ -2125,14 +2137,47 @@ img.ncp-thumb[hidden] {
   color: #fff;
 }
 
-/* 灯箱里的「删除这张」：放在右下角，远离左上角那张图，误触不到 */
+/* 灯箱里的「＋ 加买家秀」：只在买家秀模式出现（左下角，跟「重拍」同一个位置——
+   那颗在已上传照片的灯箱里永远藏着，两者不会同框）。圆钮跟右下角删除那颗对齐。 */
+.viewer-add {
+  position: absolute;
+  left: 10px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  line-height: 1;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* 灯箱里的「删除这张」：收成一颗圆形图标钮（2026-11-21 老板嫌文字钮占块不好看）。
+   右下角远离左上角的 ✕，误触不到；红底白垃圾桶（警示色留着，删除动作还是要一眼认出），
+   二次确认没动。 */
 .viewer-del {
   position: absolute;
   right: 10px;
   bottom: calc(10px + env(safe-area-inset-bottom));
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(214, 69, 69, 0.9);
   border-color: transparent;
   color: #fff;
+}
+.viewer-del svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* 底部 tab 栏 + 日志页签 */

@@ -9,6 +9,14 @@ export const UPLOAD_FILTER: Record<string, string[]> = {
 };
 
 /**
+ * 买家秀子文件夹名（商品夹 `<编号>/买家秀/`，2026-11-21 老板拍板）。
+ * 买家秀是**商品的附带信息**，生命周期跟商品走：删商品 removeImageFolder 是整树 rmSync、
+ * 改号 renameImageFolder 是整夹改名，子夹都自动跟着走；而 listImageFiles 非递归，
+ * 卖家图的封面/缩略图条/九宫格拼图永远不会混进买家秀，两边天然隔离。
+ */
+export const SHOW_DIRNAME = "买家秀";
+
+/**
  * stat 不到 mtime 时的哨兵。取极大**有限**值而不是 Infinity：两个哨兵相减是 NaN，
  * 而 NaN 参与排序会直接毁掉确定性（同组比较全判「相等」，顺序取决于 V8 当时的实现）。
  */

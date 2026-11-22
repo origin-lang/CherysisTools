@@ -81,6 +81,88 @@
       el.style.color = bad ? "#e0404b" : "";
     };
 
+    // ===== 解析规则（2026-11-21 老板要的「规则上界面、可编辑」）=====
+    // 默认口径 = handlers/orderstat.ts 的 OST_RULE_DEFAULT（2026-11-18 聊定的那套）；
+    // 改动即时落 localStorage、随「开始统计」发给后端；后端还有一道白名单把关，
+    // 这里兜底只保证 UI 状态自洽（非法值退回默认），不重复实现解析。
+    var OST_RULE_KEY = "ostRule";
+    var OST_RULE_DEFAULT_UI = {
+      seg: ";",
+      tail: "-",
+      pos: "tail",
+      codeLen: 4,
+      prefix: "",
+      paren: true,
+    };
+    var ostRuleState = null;
+
+    function ostRuleGet() {
+      if (!ostRuleState) {
+        try {
+          ostRuleState = JSON.parse(localStorage.getItem(OST_RULE_KEY) || "") || null;
+        } catch (e) {
+          ostRuleState = null;
+        }
+        ostRuleState = ostRuleState || Object.assign({}, OST_RULE_DEFAULT_UI);
+      }
+      return ostRuleState;
+    }
+    function ostRuleSave() {
+      try {
+        localStorage.setItem(OST_RULE_KEY, JSON.stringify(ostRuleGet()));
+      } catch (e) {
+        /* 本次会话内仍然生效，只是下次打开回到默认 */
+      }
+    }
+    /** UI → 规则对象（非法值打回默认，跟后端白名单同口径） */
+    function ostRuleFromUi() {
+      const seg = $ost("ostRuleSeg").value;
+      const tail = ($ost("ostRuleTail").value || "").trim().slice(0, 3) || "-";
+      const pos = $ost("ostRulePos").value;
+      const prefix = ($ost("ostRulePrefix").value || "").trim().slice(0, 1);
+      const codeLen = $ost("ostRuleLen").value === "6" ? 6 : 4;
+      const paren = $ost("ostRuleParen").checked;
+      return {
+        seg: seg === ";" || seg === "、" || seg === "," ? seg : ";",
+        tail,
+        pos: pos === "first" || pos === "all" ? pos : "tail",
+        codeLen,
+        prefix: /^[A-Za-z]$/.test(prefix) ? prefix.toUpperCase() : "",
+        paren,
+      };
+    }
+    /** 规则对象 → UI（恢复默认 / 进面板时摆上去） */
+    function ostRuleToUi(rule) {
+      $ost("ostRuleSeg").value = rule.seg;
+      $ost("ostRuleTail").value = rule.tail;
+      $ost("ostRulePos").value = rule.pos;
+      $ost("ostRulePrefix").value = rule.prefix || "";
+      $ost("ostRuleLen").value = String(rule.codeLen || 4);
+      $ost("ostRuleParen").checked = rule.paren !== false;
+    }
+    function ostRuleIsDefault(rule) {
+      return JSON.stringify(rule) === JSON.stringify(OST_RULE_DEFAULT_UI);
+    }
+
+    // 试跑：把文本框里的几行订单名按当前规则拆给后端，回包渲染「→ 编号 / 提不到」
+    function ostOnTry(msg) {
+      const out = $ost("ostTryOut");
+      const segs = Array.isArray(msg.segs) ? msg.segs : [];
+      if (!segs.length) {
+        out.style.display = "";
+        out.textContent = "（文本框是空的，先粘几行订单名）";
+        return;
+      }
+      const lines = segs.map((s) => {
+        const parts = (s.parts || [])
+          .map((p) => (p.code ? `${p.name} → ${p.code}` : `${p.name} → ⚠提不到`))
+          .join(" ｜ ");
+        return parts || `${s.line} → ⚠没拆出商品段`;
+      });
+      out.style.display = "";
+      out.textContent = lines.join("\n");
+    }
+
     function ostFillSelect(sel, columns, picked, allowEmpty, emptyLabel) {
       sel.innerHTML = "";
       if (allowEmpty) {
@@ -106,7 +188,13 @@
       ostFillSelect($ost("ostNameCol"), ostState.columns, g.nameCol, true, "（未选）");
       ostFillSelect($ost("ostQtyCol"), ostState.columns, g.qtyCol, true, "（无 = 每行记 1 件）");
       $ost("ostRunBtn").disabled = false;
+      // 换文件 = 旧表跟旧文件对应，留着只会让人误会 —— 清掉（2026-11-21 老板定的）
+      ostState.rows = [];
+      ostState.stats = null;
+      ostState.sel = null;
+      ostState.selAnchor = null;
       $ost("ostExportBtn").disabled = true;
+      renderOrderStat();
       $ost("ostHint").textContent = `已读 ${msg.rowCount || 0} 行。名称列(X)与数量列(Y)是自动猜的、都能换；确认后点「开始统计」。`;
     }
 
@@ -314,13 +402,15 @@
         const cells = [];
         for (let c = c1; c <= c2; c++) {
           const key = cols[c];
+          // ⚠️ 行对象是 row（r 是行号）—— 曾经写成 r.names/r.orderName，
+          // 数字上取属性全是 undefined → 订单名称/状态两列复制出来是空的（2026-11-21）
           cells.push(
             key === "orderName"
-              ? (r.names || []).length > 1
-                ? r.names.join(" / ")
-                : r.orderName || ""
+              ? (row.names || []).length > 1
+                ? row.names.join(" / ")
+                : row.orderName || ""
               : key === "status"
-                ? ostStatusOf(r).text
+                ? ostStatusOf(row).text
                 : key === "code"
                   ? row.code || "（无编号）"
                   : String(row.count ?? ""),
@@ -470,13 +560,47 @@
           ostHint("名称列(X)必须选，编号是从它末段提的", true);
           return;
         }
+        ostRuleSave();
         ostHint("统计中…");
         post({
           type: "orderStatRun",
           path: ostState.path,
           nameCol: $ost("ostNameCol").value,
           qtyCol: $ost("ostQtyCol").value,
+          rule: ostRuleFromUi(),
         });
+      };
+      // 解析规则：改动即时落本机；「开始统计」按当前 UI 的规则跑（不依赖 change 事件顺序）
+      const ruleIds = ["ostRuleSeg", "ostRuleTail", "ostRulePos", "ostRulePrefix", "ostRuleLen", "ostRuleParen"];
+      for (const id of ruleIds) {
+        const el = $ost(id);
+        if (el) {
+          el.addEventListener("change", ostRuleSave);
+        }
+      }
+      // 折叠块第一次展开时，把本机存的规则摆到 UI 上（进面板不摆，免得每次打开都闪）
+      const ruleBox = $ost("ostRuleBox");
+      if (ruleBox) {
+        ruleBox.addEventListener("toggle", () => {
+          if (ruleBox.open) {
+            ostRuleToUi(ostRuleGet());
+          }
+        });
+      }
+      $ost("ostTryBtn").onclick = () => {
+        ostRuleSave();
+        post({
+          type: "orderStatTry",
+          text: $ost("ostTryText").value,
+          rule: ostRuleFromUi(),
+        });
+      };
+      $ost("ostRuleReset").onclick = () => {
+        ostRuleState = Object.assign({}, OST_RULE_DEFAULT_UI);
+        ostRuleSave();
+        ostRuleToUi(ostRuleState);
+        $ost("ostTryOut").style.display = "none";
+        ostHint("解析规则已恢复默认口径");
       };
       $ost("ostExportBtn").onclick = () => {
         if (!ostState.rows.length) {

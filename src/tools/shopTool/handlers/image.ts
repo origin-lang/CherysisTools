@@ -6,6 +6,7 @@ import { readImageToBase64 } from "../../../core/utils.js";
 import {
   UPLOAD_FILTER,
   IMAGE_EXTS,
+  SHOW_DIRNAME,
   listImageFiles,
   thumbToCachedBase64,
   drainInflightThumbs,
@@ -425,6 +426,16 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
     if (!fs.existsSync(folder)) {
       return { outcome: "nofolder", ok: 0, total: 0, lastErr: null, firstBusy: null };
     }
+    // 买家秀子夹跟卖家图一起清（2026-11-21 老板：清空商品图片夹本质也要删掉买家秀，不能残留）。
+    // listImageFiles 只认文件不认子夹，不主动删的话「清空」会留下一个只剩买家秀的空壳。
+    const showDir = path.join(folder, SHOW_DIRNAME);
+    try {
+      if (fs.existsSync(showDir)) {
+        fs.rmSync(showDir, { recursive: true, force: true });
+      }
+    } catch {
+      /* 删不掉就让商品夹本体留着它：下一步的商品删除/手动清理还能兜住 */
+    }
     const files = listImageFiles(folder);
     let ok = 0;
     let busy = 0;
@@ -499,9 +510,10 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
     return thumbToCachedBase64(path.join(folder, files[0]), cacheDir(), code, undefined, sharedOpts());
   };
 
-  const reloadImages = async (code: string) => {
+  const reloadImages = async (code: string, show = false) => {
     const dir = imageDir();
-    const folder = path.join(dir, code);
+    // show=true = 买家秀子夹：桌面端图库抽屉切到「买家秀」页签时走这条（2026-11-21）
+    const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
     const files = listImageFiles(folder);
     const imgs: string[] = [];
     for (const name of files) {
@@ -512,9 +524,11 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
     // 首张大图只发 URI 不发 base64：图库里其它张点开放大时按需取
     // names 与 images 严格同序。前端拿文件名当每张图的身份，删掉第 1 张后第 2 张顶到
     // 序号 0 也不会张冠李戴（用序号当身份时，那正是「删完大图还是旧的」那个 bug）
+    // show 原样带回：前端靠它把「切模式之前发出的旧回包」挡在门外
     post({
       type: "imagesLoaded",
       code,
+      show,
       images: imgs,
       names: files,
       big0Uri: files[0] ? webviewUri(path.join(folder, files[0])) : "",
@@ -556,12 +570,13 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
 
     async getImages(msg) {
       const code = String(msg.code ?? "");
+      const show = msg.target === "show";
       const dir = imageDir();
       if (!dir) {
-        post({ type: "imagesLoaded", code, images: [], names: [] });
+        post({ type: "imagesLoaded", code, show, images: [], names: [] });
         return;
       }
-      await reloadImages(code);
+      await reloadImages(code, show);
     },
 
     /**
@@ -591,10 +606,46 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
       post({ type: "imageStatsLoaded", stats });
     },
 
+    /**
+     * 查某几个编号的「卖家图 N 张 / 买家秀 M 张」（封面悬浮气泡用，2026-11-21）。
+     *
+     * 为什么不并进 loadImageStats：那个是「筛出还没传图的商品」用的，只在开筛选时
+     * 才要一次；气泡是悬浮时按需查一两个编号，两张 readdir 就完事（买家秀子夹
+     * 读不到 = 0 张，listImageFiles 对不存在的目录回空数组，不用 try）。
+     * 前端拿回后缓存在 state.imgCounts，本机传/删图由 imagesLoaded 就地改，
+     * 同一个商品悬浮第二次零请求。
+     */
+    async getImageCounts(msg) {
+      const dir = imageDir();
+      const raw: string[] = Array.isArray(msg.codes) ? (msg.codes as unknown[]).map((c) => String(c)) : [];
+      const counts: Record<string, { imgs: number; show: number }> = {};
+      if (dir) {
+        for (const code of raw.slice(0, 100)) {
+          // 同 loadImageStats 的道理：code 会被拼进 path.join(dir, code)，
+          // 不老实（带分隔符/..）的编号直接跳过，别给目录穿越留门
+          if (!isPlainImageName(code)) {
+            continue;
+          }
+          const folder = path.join(dir, code);
+          counts[code] = {
+            imgs: listImageFiles(folder).length,
+            show: listImageFiles(path.join(folder, SHOW_DIRNAME)).length,
+          };
+        }
+      }
+      post({ type: "imageCountsLoaded", counts });
+    },
+
     async getFullImage(msg) {
       const code = String(msg.code ?? "");
       const dir = imageDir();
-      const folder = dir ? path.join(dir, code) : "";
+      const show = msg.target === "show";
+      // show=true 时大图在买家秀子夹里（同 getImages 的口径）
+      const folder = dir
+        ? show
+          ? path.join(dir, code, SHOW_DIRNAME)
+          : path.join(dir, code)
+        : "";
       const idx = Number(msg.index ?? 0);
       const rawName = typeof msg.name === "string" ? msg.name : "";
       const files = folder ? listImageFiles(folder) : [];
@@ -604,7 +655,7 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
       const name = rawName ? (isPlainImageName(rawName) ? rawName : null) : files[idx];
       const fp = folder && name && files.includes(name) ? path.join(folder, name) : null;
       const reply = (extra: Record<string, unknown>) =>
-        post({ type: "fullImageLoaded", code, index: idx, name: name ?? "", ...extra });
+        post({ type: "fullImageLoaded", code, show, index: idx, name: name ?? "", ...extra });
       if (!fp) {
         reply({ data: "" });
         return;
@@ -629,7 +680,10 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
         log("❌请先在「规则与设置」里选择图片根目录");
         return;
       }
-      const folder = path.join(dir, code);
+      // target="show" = 图库抽屉切在「买家秀」页签点上传：同一条复制路，只是落子夹，
+      // 不进封面、不动卖家图序列（2026-11-21）
+      const show = msg.target === "show";
+      const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
       fs.mkdirSync(folder, { recursive: true });
       const picked = await ctx.selectFiles(UPLOAD_FILTER);
       if (!picked.length) {
@@ -646,9 +700,15 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
           log(`⚠️复制失败 ${path.basename(src)}：${err.message}`);
         }
       }
-      log(`🖼已上传导入 ${added} 张图 → ${code} 文件夹（自动按 ${code}_时间戳.jpg 命名）`);
-      await reloadImages(code);
-      h.invalidateCover(code);
+      log(
+        show
+          ? `🖼已上传 ${added} 张买家秀 → ${code}/${SHOW_DIRNAME}（自动按 ${code}_时间戳.jpg 命名）`
+          : `🖼已上传导入 ${added} 张图 → ${code} 文件夹（自动按 ${code}_时间戳.jpg 命名）`,
+      );
+      await reloadImages(code, show);
+      if (!show) {
+        h.invalidateCover(code);
+      }
       bumpImageStamp(h); // 让别的端也知道这个夹子动过（详见 bumpImageStamp 的注释）
     },
 
@@ -659,6 +719,9 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
         log("❌请先在「规则与设置」里选择图片根目录");
         return;
       }
+      // target="show" = 买家秀：落盘到商品夹内的「买家秀」子夹（2026-11-21），跟卖家图同一条
+      // 上传路（同一套 base64 / 去重 / 时间戳命名），只是目录不同、不进封面和卖家图序列
+      const show = msg.target === "show";
       const items: Array<{ name?: string; data?: string }> = Array.isArray(
         msg.items,
       )
@@ -667,7 +730,7 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
       if (!items.length) {
         return;
       }
-      const folder = path.join(dir, code);
+      const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
       fs.mkdirSync(folder, { recursive: true });
       let added = 0;
       let skipped = 0;
@@ -704,14 +767,19 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
       }
       if (added) {
         log(
-          `🖼已粘贴/拖入 ${added} 张图 → ${code} 文件夹（自动按 ${code}_时间戳.jpg 命名）` +
+          (show ? `🖼已加入 ${added} 张买家秀 → ${code}/买家秀` : `🖼已粘贴/拖入 ${added} 张图 → ${code} 文件夹（自动按 ${code}_时间戳.jpg 命名）`) +
             (skipped ? `，${skipped} 张与已有图片重复已忽略` : ""),
         );
-        await reloadImages(code);
-        h.invalidateCover(code);
+        if (show) {
+          // 买家秀也要推：桌面端图库抽屉切在「买家秀」页签时粘贴/拖入，
+          // 不推的话灯箱里的清单不刷新（手机版走 HTTP 拉取、不吃这条消息，无副作用）
+          await reloadImages(code, true);
+        } else {
+          await reloadImages(code);
+        }
         bumpImageStamp(h);
       } else if (skipped) {
-        log(`🖼${skipped} 张图与已有内容重复，未新增（${code}）`);
+        log(`🖼${skipped} 张图与已有内容重复，未新增（${code}${show ? " 买家秀" : ""}）`);
       }
     },
 
@@ -815,14 +883,24 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
         log("❌未配置图片根目录");
         return;
       }
+      // show=true：买家秀页签右键「打开图片文件夹」应落到子夹；子夹还没建就落到商品夹，
+      // 商品夹也没有就落图片根目录（同原口径，只是层级多了一层）
+      const show = msg.target === "show";
       const folder = path.join(dir, code);
+      const sub = path.join(folder, SHOW_DIRNAME);
+      const preferred = show ? sub : folder;
+      const fallback = show
+        ? fs.existsSync(folder)
+          ? folder
+          : dir
+        : dir;
       // 夹还没建时也把用户送到能落手的地方：reveal 图片根目录，而不是一句「没有图片文件夹」
       // 就什么都不做。灯箱里一张图都没有时右键菜单只剩「打开图片文件夹」这一项，它不能是死路。
       // 保持只读（不 mkdir）：共享盘上要不要建这个目录，不该由一次右键菜单替用户决定。
-      const target = fs.existsSync(folder) ? folder : dir;
+      const target = fs.existsSync(preferred) ? preferred : fallback;
       try {
         await ctx.revealInOS(target);
-        if (target !== folder) {
+        if (!show && target !== folder) {
           log(`📂${code} 还没有图片文件夹，已打开图片根目录（图放进 ${code} 子夹即可，或在灯箱里点上传）`);
         }
       } catch (err: any) {
@@ -838,7 +916,10 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
         log("❌未配置图片根目录");
         return;
       }
-      const folder = path.join(dir, code);
+      // target="show" = 删买家秀（2026-11-21）：同一套「按文件名删」口径，只是目录在子夹里；
+      // 买家秀不动封面，删完不用作废封面缓存
+      const show = msg.target === "show";
+      const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
       const files = listImageFiles(folder);
       // 同 getFullImage：优先按文件名删（前端弹菜单时就知道这张叫什么）。序号只在
       // 收不到 name 时兜底——别人在这期间删掉前面一张，序号就已经指到别的文件了，
@@ -863,14 +944,18 @@ export function imageHandlers(h: HandlerCtx, deps: ImageHandlerDeps = {}): Recor
         // 失败也要把磁盘的真实情况推回前端，否则列表/图库停在「还在」的状态，
         // 用户分不清到底删掉没有
         log(busyHint(`删不掉 ${code} 的第 ${index + 1} 张图片`, err, fp));
-        await reloadImages(code);
-        h.invalidateCover(code);
+        await reloadImages(code, show);
+        if (!show) {
+          h.invalidateCover(code);
+        }
         failToast(`删不掉 ${code} 的第 ${index + 1} 张图片（多半正被占用），图还在，稍等再试`);
         return;
       }
-      log(`🗑已删除 ${code} 的第 ${index + 1} 张图片`);
-      await reloadImages(code);
-      h.invalidateCover(code);
+      log(`🗑已删除 ${code} 的${show ? "买家秀" : ""}第 ${index + 1} 张图片`);
+      await reloadImages(code, show);
+      if (!show) {
+        h.invalidateCover(code);
+      }
       bumpImageStamp(h); // 同上：删图不写库的话，别的端永远看不到
     },
 

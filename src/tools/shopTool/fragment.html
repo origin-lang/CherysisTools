@@ -909,6 +909,57 @@
         color: #fff;
         font-size: 13px;
       }
+      /* 图库页签：卖家图 / 买家秀。深底上的一组连体胶囊，选中走主题绿 */
+      .lightbox .lb-tabs {
+        display: flex;
+      }
+      .lightbox .lb-tabs button {
+        background: transparent;
+        border: 1px solid #888;
+        color: #bbb;
+        padding: 4px 14px;
+        font-size: 12px;
+        cursor: pointer;
+        min-height: 0;
+      }
+      .lightbox .lb-tabs button + button {
+        border-left: 0;
+      }
+      .lightbox .lb-tabs button:first-child {
+        border-radius: 4px 0 0 4px;
+      }
+      .lightbox .lb-tabs button:last-child {
+        border-radius: 0 4px 4px 0;
+      }
+      .lightbox .lb-tabs button.on {
+        background: #23a884;
+        border-color: #23a884;
+        color: #fff;
+      }
+      /* 封面悬浮气泡：卖家图/买家秀张数。fixed 定位由 JS 摆（缩略图正上方），
+         pointer-events:none 让它绝不挡住下面的点击/拖入 */
+      #imgCountTip {
+        position: fixed;
+        z-index: 45;
+        background: #262626;
+        color: #eee;
+        border-radius: 6px;
+        padding: 7px 10px;
+        font-size: 12px;
+        line-height: 1.5;
+        pointer-events: none;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        white-space: nowrap;
+      }
+      #imgCountTip .tip-counts b {
+        color: #3ddba4;
+        font-weight: 700;
+      }
+      #imgCountTip .tip-hint {
+        color: #999;
+        font-size: 11px;
+        margin-top: 2px;
+      }
       /* 缩放舞台：吃掉 head 和 thumbs 之间的剩余空间，图片在里面居中。
          min-height:0 必须有 —— flex 子项默认 min-height:auto，不置 0 就撑不缩，
          overflow:auto 会失效，放大后拖不出滚动范围。
@@ -2066,12 +2117,12 @@
 
     <div id="tabSales" class="sub-panel">
       <div class="mini-tab-bar">
-        <div class="mini-tab active" data-stab="salesDaily">∑ 每日录入·台账</div>
+        <div class="mini-tab active" data-stab="salesOrderStat">📋 订单统计</div>
+        <div class="mini-tab" data-stab="salesDaily">∑ 每日录入·台账</div>
         <div class="mini-tab" data-stab="salesOther">📊 导出·分析</div>
-        <div class="mini-tab" data-stab="salesOrderStat">📋 订单统计</div>
       </div>
 
-      <div class="mini-panel show" id="salesDailyPanel">
+      <div class="mini-panel" id="salesDailyPanel">
         <div class="toolbar">
           <span class="muted">日期</span>
           <input type="date" id="salesDate" />
@@ -2188,7 +2239,7 @@ L032,1"></textarea>
            口径（与老板逐条聊定，实现在 handlers/orderstat.ts 顶部注释）：
            编码列分号拆 / 名称末段提编号 / 数量加权 / 无编号整名亮出 / 库里没有标红。
            ⚠️ 纯统计 + 导出，**不写今日销售**（他明确说暂时不用）。 -->
-      <div class="mini-panel" id="salesOrderStatPanel">
+      <div class="mini-panel show" id="salesOrderStatPanel">
         <div class="panel">
           <h4 style="margin: 0 0 8px 0">📋 订单品项统计
             <span class="muted">平台订单导出表 → 名称列末段提编号、数量列加权</span>
@@ -2207,6 +2258,55 @@ L032,1"></textarea>
             <button id="ostExportBtn" disabled title="把当前表格（含排序顺序）导出成 Excel">📤 导出 Excel</button>
           </div>
           <div class="muted" id="ostHint" style="margin-top: 6px">选一份订单导出表（xlsx / xls / csv），名称列(X)与数量列(Y)会自动猜、都能手动换。</div>
+          <!-- 解析规则折叠块（2026-11-21 老板要的「规则上界面、可编辑」）：默认收起不占地方。
+               4 个控件改口径，改动即时落 localStorage 并随「开始统计」生效；试跑框拿几行
+               真实订单名验证拆得对不对；恢复默认回到 2026-11-18 聊定的那套。 -->
+          <details id="ostRuleBox" style="margin-top: 10px">
+            <summary style="cursor: pointer; user-select: none">⚙️ 解析规则 <span class="muted">默认口径：分号拆段、最后一个 - 之后提编号</span></summary>
+            <div class="rows" style="margin-top: 8px">
+              <div class="field">
+                <label>段分隔符（一行多商品）</label>
+                <select id="ostRuleSeg" title="按它把一行名称拆成多个商品；分号同时认全角；逗号同时认全角逗号">
+                  <option value=";">分号 ;（认全角；）</option>
+                  <option value="、">顿号 、</option>
+                  <option value=",">逗号 ,（认全角，）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>编号取哪个分隔符之后</label>
+                <input id="ostRuleTail" maxlength="3" placeholder="-" title="分段后从这段分隔符的后面提编号；选「整段」时不用它" />
+              </div>
+              <div class="field">
+                <label>取位置</label>
+                <select id="ostRulePos" title="最后一个之后=默认（A638克罗 这种）；第一个之后=分隔符前面的规格长时用；整段=名称本身就从编号开头">
+                  <option value="tail">最后一个之后</option>
+                  <option value="first">第一个之后</option>
+                  <option value="all">整段（不用分隔符）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>编号格式</label>
+                <div class="rows" style="gap:6px">
+                  <input id="ostRulePrefix" maxlength="1" placeholder="任意" style="width: 64px" title="必须以这个字母开头；留空 = 任意字母，如 A / T" />
+                  <select id="ostRuleLen" title="编号数字位数上限（A 后面跟 1~几位数字）">
+                    <option value="4">≤4 位数字</option>
+                    <option value="6">≤6 位数字</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>认括号形态</label>
+                <label style="display:flex; align-items:center; gap:6px"><input type="checkbox" id="ostRuleParen" checked style="width:auto" /> -(A842) 取括号里的</label>
+              </div>
+            </div>
+            <div class="rows" style="margin-top: 8px">
+              <button id="ostTryBtn" title="把下面文本框里的订单名按当前规则各拆一遍">▶ 试跑</button>
+              <button id="ostRuleReset" title="回到默认口径（分号拆段、最后一个 - 之后、任意字母、≤4 位、认括号）">恢复默认</button>
+              <span class="muted">规则改动自动保存本机，点「开始统计」即按新规则跑。</span>
+            </div>
+            <textarea id="ostTryText" rows="3" placeholder="粘几行真实的订单名称进来试，每行一条；比如：夏季新款;时尚戒指-A842;赠品；节日款-(T003)红绳" style="margin-top: 8px; width: 100%"></textarea>
+            <div id="ostTryOut" class="muted" style="margin-top: 6px; white-space: pre-wrap; display: none"></div>
+          </details>
           <div class="ost-toggles" id="ostColToggles" style="margin-top: 10px; display: none"></div>
           <div class="table-wrap" id="ostTableWrap" style="display: none; margin-top: 10px; max-height: calc(100vh - 300px); min-height: 300px"></div>
         </div>

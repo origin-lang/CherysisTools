@@ -1604,10 +1604,20 @@
    * ⚠️ 只撤 `qcLog` 里记着的那几笔 —— 打开面板之前这单什么样，撤完就是什么样
    *    （不是删单子，也不碰别人的行：`qcUndoApply` 只会把 `need` 减回去）。
    * ⚠️ 一笔都没记就直接关、不弹提示（弹了等于告诉他"我撤了个寂寞"）。
+   * ⚠️ 记了东西再点取消要**二次确认**（2026-11-22 老板：「万一取消不都白打了吗」）——
+   *    手滑点到取消、一大排编号全没了太伤，拦一道；空面板不拦。
    */
   function cancelQc() {
     if (!state.draft) {
       closeQc();
+      return;
+    }
+    if (
+      qcLog.length &&
+      !window.confirm(
+        "本次已经记了 " + qcLog.length + " 笔，取消会全部撤掉。\n确定取消？",
+      )
+    ) {
       return;
     }
     var n = qcUndoAll(state.draft.items, qcLog);

@@ -336,13 +336,16 @@
     }
   }
 
-  function imgUrl(code, name, size) {
+  function imgUrl(code, name, size, show) {
     // URL 上挂的版本号只是**兜底**，正常情况下"图变没变"是浏览器和服务端的事：
     // /api/image 带 `Cache-Control: private, max-age=0, must-revalidate` + ETag，
     // 没变回 304、变了回 200、没了回 404，前端 onerror 收尾。
     // 只有这台设备自己刚删/传过图才 bumpImg(code) 换号（见上面的注释）。
     var u =
       "/api/image?code=" + encodeURIComponent(code) + "&size=" + (size || "thumb") + "&v=" + imgVerOf(code);
+    if (show) {
+      u += "&show=1"; // 买家秀子夹（2026-11-21）
+    }
     if (name) {
       u += "&name=" + encodeURIComponent(name);
     }
@@ -436,9 +439,10 @@
     if (!d || !d.code) {
       return;
     }
-    // 这里同样**不换版本号**（理由见 imgVerOf 那条注释）：loadImages 会把 #dImages 和封面
-    // 整块重画，新的 <img> 会带着 If-None-Match 去问服务器 —— 图真被删了服务端回 404，
+    // 这里同样**不换版本号**（理由见 imgVerOf 那条注释）：loadImages 会把封面和
+    // 封面区整块重画，新的 <img> 会带着 If-None-Match 去问服务器 —— 图真被删了服务端回 404，
     // 前端 onerror 立刻把它抹掉，效果一样，但没动的图一个字节都不用重下。
+    loadShowImages(d.code); // 买家秀尾卡的张数也跟着别人端的增删走
     return loadImages(d.code);
   }
 
@@ -924,6 +928,7 @@
       d.code = newCode;
       $("dTitle").textContent = newCode + " " + (up.name || "");
       loadImages(newCode);
+      loadShowImages(newCode); // 改号 = 图片夹整个改名（买家秀子夹跟着走），清单按新编号重读
     }
   }
 
@@ -3169,6 +3174,11 @@
    * 那两块的显隐**交给 CSS**（style.css 的 #screen-detail.set 那几条），JS 不碰它们的 display ——
    * 这里少写一处 state，就少一个"忘记复位"的地方。
    */
+  /** 详情页上次停在哪一页（会话内记住）：翻「下一个」商品时还停在同一页，
+   *  不被打回「基本信息」—— 填价格库存时一个一个翻着改，每件都弹回第一页很烦
+   *  （2026-11-21 老板要的）。**不开 localStorage**：关掉网页版回默认第一页，开机行为不变。 */
+  var detailLastPane = "";
+
   function applyDetailKind(p) {
     var isSet = num(p.kind) === 1;
     $("screen-detail").classList.toggle("set", isSet);
@@ -3179,13 +3189,16 @@
     var of = $("dSetOf");
     of.style.display = "none";
     of.innerHTML = "";
-    // 换商品就回到第一页：不把上一件停在哪一页带过来（跟普通商品原来的行为一致）
-    ["dPaneBase", "dPanePrice", "dPaneRemark"].forEach(function (id, idx) {
-      $(id).style.display = idx === 0 ? "" : "none";
+    // 换商品带回上次停的那一页（detailLastPane，2026-11-21 改）：
+    // 原先是「回到第一页、不把上一件的页带过来」，老板翻着填价格时每件都被打回基本信息，
+    // 改成会话内记住。没有记录时（刚进网页版）仍是第一页。
+    var wantPane = detailLastPane || "dPaneBase";
+    ["dPaneBase", "dPanePrice", "dPaneRemark"].forEach(function (id) {
+      $(id).style.display = id === wantPane ? "" : "none";
     });
     var tabs = $("dTabs").querySelectorAll(".tab");
     for (var i = 0; i < tabs.length; i++) {
-      tabs[i].classList.toggle("on", i === 0);
+      tabs[i].classList.toggle("on", tabs[i].dataset.pane === wantPane);
     }
     // 编辑态也退出，别把上一件留下的展开状态带过来（顺带复位按钮文字、清掉没输完的编号）
     setSetEditing(false);
@@ -3393,6 +3406,7 @@
     }
     show("screen-detail");
     loadImages(p.code);
+    loadShowImages(p.code); // 尾卡「买家秀 ×N」的张数（独立于卖家图清单）
   }
 
   // ===== 套装（可整体移除）=====
@@ -3481,8 +3495,8 @@
   }
 
   function loadImages(code) {
-    var box = $("dImages");
-    box.innerHTML = '<span class="muted small">图片读取中…</span>';
+    // 缩略图条整个撤了（2026-11-21 老板：丑丑的，封面直接左滑右滑切换 + x/N 提示更直观）。
+    // 这里的职责只剩：拿文件名清单 → 摆封面 → 封面上的买家秀角标张数由 loadShowImages 管。
     // 把 promise 交出去：下拉刷新要等清单真的回来了才收提示条
     return fetch("/api/images?code=" + encodeURIComponent(code) + (token ? "&token=" + encodeURIComponent(token) : ""))
       .then(function (r) {
@@ -3490,7 +3504,7 @@
       })
       .then(function (j) {
         var names = (j && j.names) || [];
-        // ⭐ 当前显示哪一张：缩略图点选的那张优先；清单刷新后它还在就不跳回第一张
+        // ⭐ 当前显示哪一张：滑切/灯箱看过的那张优先；清单刷新后它还在就不跳回第一张
         //   （文件名带编号前缀，跨商品不会撞；真撞了 indexOf 兜底回第一张）
         var prev = state.detail && state.detail.code === code ? state.detail.cur : "";
         var cur = prev && names.indexOf(prev) >= 0 ? prev : names[0] || "";
@@ -3505,37 +3519,66 @@
             setCoverEmpty();
           }
         }
-        // ⚠️ **只有 1 张图时不画缩略图条**（2026-10-13 商家定：一个品一般就一两张图）——
-        //    封面显示的就是那一张，下面再摆一个一模一样的方块是纯冗余，白占 88px。
-        //    连带后果：删除入口不能再挂在缩略图上（单图时它根本不存在），
-        //    统一收到灯箱那个「🗑 删除这张」—— 那里有二次确认框，比点了就删的 ✕ 还安全。
-        if (names.length < 2) {
-          box.innerHTML = "";
-          return;
-        }
-        box.innerHTML = names
-          .map(function (n) {
-            return (
-              // 类名不能叫 thumb：画册卡片那张图已经是 .thumb 了，会撞样式。
-              // ⚠️ 这里**不挂删除 ✕**：删除口统一收到灯箱一个（有确认框）。
-              //    新建页那排本地照片仍留着 ✕ —— 那是"还没上传"的编辑态，性质不同。
-              //    class="on" = 上面那张大的正在显示这张（点缩略图=选封面，得看得出选了谁）
-              '<span class="thumbw">' +
-              '<img src="' +
-              imgUrl(code, n, "thumb") +
-              '"' +
-              (n === cur ? ' class="on"' : "") +
-              ' data-name="' +
-              esc(n) +
-              '" alt="" />' +
-              "</span>"
-            );
-          })
-          .join("");
       })
       .catch(function () {
-        box.innerHTML = '<span class="muted small">图片清单读不到</span>';
+        /* 清单读不到就维持现状：封面还挂着上次的图，等下次刷新 */
       });
+  }
+
+  // ---------- 买家秀（2026-11-21）----------
+  // 存放在商品夹内的「买家秀」子夹（生命周期跟商品走：删商品整树删、改号整夹改名都自动带上）；
+  // 入口 = 缩略图条末尾的尾卡（老板拍板 A），点开直接进灯箱翻（直播时拿着手机给人看，路径要短）；
+  // 上传跟卖家图同一条路（同一个系统选择器），只是落盘目录是子夹；
+  // 保存出去 = 灯箱里长按图片走系统菜单（iOS「存储图像」），不拼图、零成本。
+  /** 买家秀清单：单独拉一次（/api/images?show=1），只更新封面角标上的张数，不动缩略图条 */
+  function loadShowImages(code) {
+    return fetch("/api/images?code=" + encodeURIComponent(code) + "&show=1" + (token ? "&token=" + encodeURIComponent(token) : ""))
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (j) {
+        if (state.detail && state.detail.code === code) {
+          state.detail.showImgs = (j && j.names) || [];
+        }
+        renderShowBadge();
+      })
+      .catch(function () {
+        /* 读不到就当没有：角标还在，点进去是空态可以传 */
+        renderShowBadge();
+      });
+  }
+
+  /** 封面角标（骨架在 index.html 的 #dCoverWrap 里，不会被封面 innerHTML 重画冲掉）：
+   *  没图 = 「＋买家秀」；有图 = 「买家秀 ×N」。点击行为见 bind() 里的 #dShowBadge */
+  function renderShowBadge() {
+    var b = $("dShowBadge");
+    if (!b) {
+      return;
+    }
+    var n = state.detail && state.detail.showImgs ? state.detail.showImgs.length : 0;
+    b.textContent = n ? "买家秀 ×" + n : "＋买家秀";
+  }
+
+  /** 买家秀灯箱：独立的图序列（不带卖家图），复用现有灯箱的翻图/缩放/删除 */
+  function openShowViewer(code, name) {
+    var names = (state.detail && state.detail.code === code && state.detail.showImgs) || [];
+    if (!names.length) {
+      return;
+    }
+    var idx = name ? names.indexOf(name) : 0;
+    if (idx < 0) {
+      idx = 0;
+    }
+    showViewerImage({ code: code, names: names, idx: idx, cover: false, show: true });
+  }
+
+  /** 买家秀上传：跟卖家图同一条 sendImages 路，只是 target=show 落到子夹 */
+  function uploadShowFiles(files) {
+    var d = state.detail;
+    if (!d) {
+      return;
+    }
+    sendImages(d.code, files, true);
   }
 
   function openViewer(code, name) {
@@ -3653,6 +3696,16 @@
   ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) {
     $("viewer").addEventListener(n, function (e) {
       if (vzDrag && e.pointerId === vzDrag.id) {
+        // 未放大（100%）时单指横滑 = 翻图（2026-11-21 老板：别让人去够左右箭头）。
+        // 横移 ≥50px 且横 > 竖才翻；放大的拖动（s>1）是平移，不翻；双指捏合 vzDrag 已被清。
+        // 按钮上起手的滑动 pointerdown 就排除了，不会误翻。
+        if (n === "pointerup" && vz.s <= 1.001) {
+          var dx = e.clientX - vzDrag.x0;
+          var dy = e.clientY - vzDrag.y0;
+          if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) {
+            stepViewer(dx < 0 ? 1 : -1);
+          }
+        }
         vzDrag = null;
       }
     });
@@ -3738,7 +3791,7 @@
     vzReset(); // 换图就回到 100%：不然从放大状态翻到下一张，图是歪着的
     var total = v.names.length;
     var name = total ? v.names[v.idx] : "";
-    $("viewerImg").src = imgUrl(v.code, name, "full");
+    $("viewerImg").src = imgUrl(v.code, name, "full", v.show);
     // ⚠️ 2026-10-13：从封面进来（name 为空、cover=true）**也给删**。
     //    原来这里是「不给删，封面那张的删除入口在缩略图上」，而缩略图现在：
     //    ① 只有 1 张图时压根不出现；② 多图时也不再挂 ✕（删除口统一收到灯箱这里）。
@@ -3747,6 +3800,8 @@
     var deletable = !!name;
     $("viewerDel").style.display = deletable ? "" : "none";
     $("viewerRetake").style.display = "none"; // 已上传的图没有「重拍」一说
+    // 买家秀模式才露「＋ 加买家秀」：看着买家秀就能继续加，不用退出去找入口
+    $("viewerAdd").style.display = v.show ? "" : "none";
     var multi = total > 1;
     $("viewerPrev").style.display = multi ? "" : "none";
     $("viewerNext").style.display = multi ? "" : "none";
@@ -3762,7 +3817,7 @@
     }
     var n = v.names.length;
     var idx = ((v.idx + dir) % n + n) % n;
-    showViewerImage({ code: v.code, names: v.names, idx: idx, cover: false });
+    showViewerImage({ code: v.code, names: v.names, idx: idx, cover: false, show: v.show });
   }
 
   /** 新建页看刚拍的照片：还没上传，所以给「重拍」而不是「删除这张」 */
@@ -3812,7 +3867,8 @@
     }
     pushLog("⏳删除 " + name + "…");
     toast("删除中…");
-    invoke("deleteImageFile", { code: v.code, name: name })
+    // show=true = 删买家秀（后端落点在 <编号>/买家秀/ 子夹，不碰封面）
+    invoke("deleteImageFile", { code: v.code, name: name, target: v.show ? "show" : "" })
       .then(function (j) {
         if (imgDeleteFailed(j)) {
           // 后端已经发过一条红字 toast 了（带具体是哪张图），这里别再盖一层
@@ -3825,6 +3881,13 @@
         toast("已删除 " + name);
         $("viewer").classList.remove("show");
         viewerImg = null;
+        if (v.show) {
+          // 买家秀不进封面/缩略图条：只刷尾卡张数（和下次打开的序列），别动卖家图那套
+          if (state.detail && state.detail.code === v.code) {
+            loadShowImages(v.code);
+          }
+          return;
+        }
         state.imgStatsLoaded = false; // 图数变了，下次用「有无图片」筛选时重新统计
         // 自己刚改的图 → 换这个商品的号（只换它一个，不影响别的商品），这一屏立刻看到真相
         bumpImg(v.code);
@@ -3854,7 +3917,8 @@
    */
   function syncCoverFromViewer() {
     var v = viewerImg;
-    if (!v || v.local || !v.names || !v.names.length) {
+    // 买家秀不是封面序列（v.show）、本地照片不是已上传的图（v.local）：都不动封面
+    if (!v || v.local || v.show || !v.names || !v.names.length) {
       return;
     }
     var d = state.detail;
@@ -3867,10 +3931,6 @@
     }
     d.cur = name;
     setCoverImg(d.code, name);
-    var thumbs = $("dImages").querySelectorAll("img[data-name]");
-    for (var i = 0; i < thumbs.length; i++) {
-      thumbs[i].classList.toggle("on", thumbs[i].dataset.name === name);
-    }
   }
 
   /**
@@ -4831,8 +4891,9 @@
     sendImages(d.code, files);
   }
 
-  /** 真正的上传：按编号传（新建页也是这一条路，只是编号是刚建出来的） */
-  function sendImages(code, files) {
+  /** 真正的上传：按编号传（新建页也是这一条路，只是编号是刚建出来的）。
+   *  show=true = 买家秀：落盘到 <编号>/买家秀/ 子夹，成功后刷买家秀清单、不动封面 */
+  function sendImages(code, files, show) {
     if (!code || !files || !files.length) {
       return;
     }
@@ -4858,13 +4919,43 @@
       }
       pushLog("⏳上传 " + items.length + " 张…");
       toast("上传 " + items.length + " 张…");
-      invoke("receiveImageData", { code: code, items: items })
+      invoke("receiveImageData", { code: code, items: items, target: show ? "show" : "" })
         .then(function () {
           // 自己刚传的图 → 换这个商品的号（只换它一个），封面立刻换成新的
           bumpImg(code);
           toast("已上传 " + items.length + " 张");
           state.imgStatsLoaded = false; // 这个编号现在有图了，之前统计的作废
           if (state.detail && state.detail.code === code) {
+            if (show) {
+              // 买家秀不进封面/缩略图条：只刷尾卡上的张数（和灯箱里的序列）
+              // ⚠️ 灯箱正开着买家秀的话，要把它手里的序列**换成最新的**——viewerImg.names
+              //    是打开那一刻的快照，不换的话左滑翻不到刚传的（退出重进才能看到）。
+              //    跳到第一张新传的那张（原来 N 张就从下标 N 开始）；删图场景下标收在界内。
+              loadShowImages(code).then(function () {
+                if (
+                  viewerImg &&
+                  viewerImg.show &&
+                  viewerImg.code === code &&
+                  state.detail &&
+                  state.detail.code === code &&
+                  (state.detail.showImgs || []).length
+                ) {
+                  var names = state.detail.showImgs;
+                  var idx = viewerImg.idx;
+                  if (names.length > viewerImg.names.length) {
+                    idx = viewerImg.names.length; // 第一张新传的
+                  }
+                  showViewerImage({
+                    code: code,
+                    names: names,
+                    idx: Math.min(idx, names.length - 1),
+                    cover: false,
+                    show: true,
+                  });
+                }
+              });
+              return;
+            }
             // 同 deleteImageAt：占位只放 mid（full 原图 7.9MB，白下一顿），清单到手由 setCoverImg 换准
             $("dCover").innerHTML = '<img src="' + imgUrl(code, "", "mid") + '" alt="" />';
             loadImages(code);
@@ -5123,7 +5214,7 @@
     //   ② 更要紧的是**装不住**：#content 每次渲染都是 innerHTML 整块重写，
     //      插在最前面的提示条第一次渲染就被冲掉了，而 touch 监听还挂着没卸 ——
     //      结果是"看不见提示条、下拉却偷偷触发了整表重读"，比没有更糟。
-    //      （详情页那个容器只替换里面的 #dCover / #dImages，容器本身不动，所以它能活。）
+    //      （详情页那个容器只替换里面的封面区（#dCoverWrap）和表单，容器本身不动，所以它能活。）
     // 以后真要给列表装，得先把提示条挪出 .content（外面套一层），否则同上。
     setupPullToRefresh(document.querySelector("#screen-detail .content"), function (done) {
       whenDone(refreshDetailMedia(), done);
@@ -5517,6 +5608,8 @@
       for (var i = 0; i < tabs.length; i++) {
         tabs[i].classList.toggle("on", tabs[i] === b);
       }
+      // 记住这一页：下一个商品进来还停在这（applyDetailKind 里取用）
+      detailLastPane = b.dataset.pane;
       ["dPaneBase", "dPanePrice", "dPaneRemark"].forEach(function (id) {
         $(id).style.display = id === b.dataset.pane ? "" : "none";
       });
@@ -5794,28 +5887,69 @@
         pushLog("❌改上下架失败，已退回");
       });
     };
-    // 详情页缩略图条：**点小图 = 选封面**（上面那张大的换过去），不直接开灯箱。
-    // 要放大看整张 → 点封面（2026-10-14 商家定的分工，淘宝主图同款）。
-    // 这里没有删除：删除统一走灯箱里的「🗑 删除这张」（有二次确认框）。
-    // 新建页那排本地照片的 ✕ 是另一套，走 renderNewShots 自己的 handler，不受影响。
-    $("dImages").onclick = function (e) {
-      var img = e.target.closest("img[data-name]");
-      if (!img || !state.detail) {
+    // ---------- 详情页封面：左右滑切换图片（2026-11-21 老板定稿保留）----------
+    // 缩略图条撤了，封面自己就是翻图器：横滑 ≥40px 且横 > 竖 = 上一张/下一张
+    // （= 换「当前显示的那张」，跟原来点缩略图选封面同一语义）；竖滑不受影响（正常滚页面）。
+    // 滑完封面顶部中央闪一个「2/4」，1.2 秒自己收掉——多少张一眼就知道（老板点名的）。
+    // 买家秀角标在封面右下角，跟滑动不冲突；点封面仍是开灯箱（横滑后浏览器不会派发 click，
+    // 下面还有个 coverSwipedAt 兜底，双保险）。
+    var coverTouch = null; // { x0, y0 }：单指按下时的起点
+    var coverSwipedAt = 0; // 刚横滑翻过图的时间戳：300ms 内的 click（若有）不当作「开灯箱」
+    /** 封面滑到上一张/下一张（绕回），滑完闪 x/N 提示 */
+    function stepCover(dir) {
+      var d = state.detail;
+      if (!d || !d.imgs || d.imgs.length < 2) {
         return;
       }
-      var name = img.dataset.name;
-      if (state.detail.cur === name) {
-        return; // 已经是当前那张，别白重画一次
+      var n = d.imgs.length;
+      var idx = d.imgs.indexOf(d.cur);
+      if (idx < 0) {
+        idx = 0;
       }
-      state.detail.cur = name;
-      setCoverImg(state.detail.code, name);
-      // 只切选中态，**不整条重画** —— 重画会把横滑的滚动位置丢掉
-      var thumbs = $("dImages").querySelectorAll("img[data-name]");
-      for (var i = 0; i < thumbs.length; i++) {
-        thumbs[i].classList.toggle("on", thumbs[i].dataset.name === name);
+      var next = ((idx + dir) % n + n) % n;
+      d.cur = d.imgs[next];
+      setCoverImg(d.code, d.cur);
+      // 提示常驻元素（#dCoverPos 在骨架里），摆当前是第几张；1.2s 后收掉
+      var pos = $("dCoverPos");
+      if (pos) {
+        pos.textContent = next + 1 + " / " + n;
+        pos.style.display = "";
+        clearTimeout(stepCover._t);
+        stepCover._t = setTimeout(function () {
+          pos.style.display = "none";
+        }, 1200);
       }
-    };
+    }
+    $("dCover").addEventListener(
+      "touchstart",
+      function (e) {
+        if (e.touches.length !== 1) {
+          coverTouch = null;
+          return; // 双指 = 想捏合放大封面？封面没有缩放，别把滑动状态留下
+        }
+        var t = e.touches[0];
+        coverTouch = { x0: t.clientX, y0: t.clientY };
+      },
+      { passive: true }
+    );
+    $("dCover").addEventListener("touchend", function (e) {
+      if (!coverTouch) {
+        return;
+      }
+      var t = e.changedTouches[0];
+      var dx = t.clientX - coverTouch.x0;
+      var dy = t.clientY - coverTouch.y0;
+      coverTouch = null;
+      if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
+        coverSwipedAt = Date.now();
+        stepCover(dx < 0 ? 1 : -1); // 往左滑 = 看下一张（跟灯箱、跟朋友圈方向感一致）
+      }
+    });
     $("dCover").onclick = function () {
+      // 刚横滑翻过图：个别浏览器滑动后仍会派发 click，别把它当「点封面开灯箱」
+      if (Date.now() - coverSwipedAt < 300) {
+        return;
+      }
       var d = state.detail;
       if (!d) {
         return;
@@ -5828,6 +5962,7 @@
       $("viewer").classList.remove("show");
       $("viewerImg").src = "";
       $("viewerRetake").style.display = "none";
+      $("viewerAdd").style.display = "none";
       viewerImg = null;
     };
     $("viewerDel").onclick = deleteViewerImage;
@@ -5917,6 +6052,32 @@
     }
 
     wirePicker("btnUploadPick", "filePickGallery", uploadFiles);
+    // ---- 买家秀（2026-11-21）----
+    // 封面角标（骨架元素，绑一次就够）：有图 = 进灯箱翻；没图 = 直接调上传选择器。
+    // 直播展示的动线就是「点商品 → 点角标 → 全屏」，两步到。
+    $("dShowBadge").onclick = function () {
+      if (!state.detail) {
+        return;
+      }
+      if ((state.detail.showImgs || []).length) {
+        openShowViewer(state.detail.code);
+      } else {
+        $("showFilePick").click();
+      }
+    };
+    // 上传 input 没有对应的按钮（入口是封面角标和灯箱里的「＋」），单独接 change。
+    // ⚠️ **先调用再清 value**（跟 wirePicker 同一顺序）：清 value 会把 FileList 一起清空，
+    //    先存引用再清值 = 传上去的 files.length 已经是 0 → 无声早退，「拍照选图了没反应」
+    //    就是这么来的（2026-11-21 老板当场踩到）。同一个文件连选两次不触发 change，所以
+    //    上传起步后仍要清 value。
+    $("showFilePick").onchange = function () {
+      uploadShowFiles(this.files);
+      this.value = "";
+    };
+    // 灯箱里的「＋ 加买家秀」：调起同一个选择器
+    $("viewerAdd").onclick = function () {
+      $("showFilePick").click();
+    };
     // ---- 新建页 ----
     // 先选类型（普通商品 / 套餐·套装）→ 选定即进页，页里类型锁死
     $("nkNormal").onclick = function () {
@@ -6078,6 +6239,15 @@
       }
       return null;
     },
+    /**
+     * 全量商品清单（点单排款名称搜索用，2026-11-22）。回的是内部数组的**引用**，
+     * 拿去只读过滤，别 sort/splice —— 改了等于改主列表的底层数据。
+     */
+    allProducts: function () {
+      return state.products;
+    },
+    /** 金额格式化（自带 ¥，调用处绝不能再拼）；独立功能文件显示价格用 */
+    money: money,
     /**
      * 「有改动」小红点点亮。独立功能（直播排品）自己也改数据，改完同样得亮
      * —— 否则「设置」格上那一点永远只有列表页会点，看着像只有商品会变。

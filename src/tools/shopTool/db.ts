@@ -242,7 +242,8 @@ export interface ShopDB {
   /**
    * 加一笔：
    * · 新编号 → 插入（seq 递增），qty=1
-   * · **已置灰的编号 → 激活他**：取消置灰、qty 从 1 重新算（老板 2026-11-16 晚）
+   * · **已置灰的编号 → 激活他**：取消置灰、qty 从 1 重新算，**并挪到队尾**
+   *   （2026-11-22 老板：激活后应该排到最后，不是在原位置复活）
    * · 还在排队的编号 → qty + 1（seq 一律不动，位置＝第一次点的位置）
    */
   addLiveOrder(code: string): { result: "added" | "bumped" | "reactivated"; qty: number };
@@ -839,7 +840,12 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
   // 重复加入：**只 +1，不动 seq**（先填先排的顺序是首次加入的位置）
   const liveOrderBump = c.prepare("UPDATE live_order SET qty = qty + 1 WHERE code = @code");
   // 重新输入一个**已置灰**的品 = 激活他：取消置灰、计数从 1 重新算（seq 同样不动）
-  const liveOrderReactivate = c.prepare("UPDATE live_order SET done = 0, qty = 1 WHERE code = @code");
+  // 激活 = 取消置灰 + 计数从 1 起 + **挪到队尾**（2026-11-22 老板：激活应该排到最后，
+  // 而不是在原位置复活——讲完的品再点，说明客户又要了，得跟着新一轮队伍走）。
+  // seq 用子查询取 MAX+1，单条 UPDATE 原子完成，不用在外层先读再写。
+  const liveOrderReactivate = c.prepare(
+    "UPDATE live_order SET done = 0, qty = 1, seq = (SELECT IFNULL(MAX(seq), 0) + 1 FROM live_order) WHERE code = @code",
+  );
   const liveOrderGet = c.prepare("SELECT done, qty FROM live_order WHERE code = ?");
   // 置灰就把计数归零（老板 2026-11-16 晚）；点回来还原 = 重新从 1 算
   const liveOrderSetDone = c.prepare("UPDATE live_order SET done = @done, qty = @qty WHERE code = @code");

@@ -198,6 +198,9 @@
           </svg>
         </button>
         <input id="filePickGallery" type="file" accept="image/*" multiple hidden />
+        <!-- 买家秀上传走同一条路（同一个系统「拍照/相册」选择器），只是落盘到
+             <编号>/买家秀/ 子夹；跟卖家图的 input 分开，因为两条上传流互不干扰 -->
+        <input id="showFilePick" type="file" accept="image/*" multiple hidden />
       </header>
       <main class="content">
         <!-- ===== 套装（可整体移除）=====
@@ -210,8 +213,18 @@
         <div id="dSetOf" class="setof" style="display: none"></div>
         <!-- ① 封面 + 缩略图：常驻在所有页签上方（它就是"这个商品长什么样"），
              翻到价格 / 备注页也看得见；页签只管下面表单怎么分组。 -->
-        <div id="dCover" class="cover"></div>
-        <div id="dImages" class="strip"></div>
+        <!-- 买家秀角标（2026-11-21）：叠在封面右下角的悬浮胶囊，**不占独立空间**——
+             缩略图条恢复「单图/无图就整个藏掉」的原样。骨架放在 wrapper 里而不是 #dCover
+             内部：封面的 innerHTML 会被 setCoverImg/loadImages 反复重写，放里面会被冲掉。
+             文字由 renderShowBadge() 更新（没图=「＋买家秀」，有图=「买家秀 ×N」）。 -->
+        <!-- dCoverPos：封面滑切图片时闪的「2 / 4」计数（默认藏着，滑一下才出现，1.2s 收掉）。
+             缩略图条整个撤了（2026-11-21 老板：丑丑的），封面直接左右滑切换；
+             多少张看这个计数 + 灯箱里的 x/N。中途撤过一轮又保留（老板最终拍板：保留滑动）。 -->
+        <div id="dCoverWrap" style="position: relative">
+          <div id="dCover" class="cover"></div>
+          <span id="dCoverPos" class="cover-pos" style="display: none"></span>
+          <button id="dShowBadge" class="showbadge" type="button" title="买家秀：点开翻看 / 给客户展示">＋买家秀</button>
+        </div>
         <!-- 三个页签：粘在滚动区顶部（往下滑也钉住，见 style.css #dTabs）。原来所有字段
              一张长卡、得一路滑到底才能填完，商家嫌麻烦；拆成小页后每页一眼到底。
              顺序按商家动线：先看名称 → 再改价格库存 → 备注/说明。
@@ -567,10 +580,22 @@
              ✕ 移出；清空走**顶栏 ⚙**（2026-11-17：点单视图的 ⚙ = 清空所有点单，要点两次）。
              数据存库（live_order 表），全设备同步。 -->
         <div id="loView" hidden>
+          <!-- 编号/名称双模式（2026-11-22 老板拍板：不混着猜）：编号=现状（空格连输、批量提交）；
+               名称=实时联想，点卡片逐个加入。逻辑在 liveorder.js 的 setMode/sugFilter。 -->
           <div class="lo-addbar">
+            <div id="loMode" class="lo-mode">
+              <button id="loModeCode" class="on" type="button">编号</button>
+              <button id="loModeName" type="button">名称</button>
+            </div>
             <input id="loInput" type="text" placeholder="输编号，空格可连输：A351 A353" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" />
+            <!-- 一键清空 ✕（2026-11-22 老板要的）：有字才露，点了清空、键盘不收。两个模式共用。
+                 ⚠️ 类名不能用 .lo-clear：那是 2026-11-17 撤掉的「清空」尾巴按钮的死样式名，
+                 check-mobile-wiring 里钉着断言（见到 .lo-clear 就报死样式），故叫 .lo-wipe -->
+            <button id="loClear" class="lo-wipe" type="button" aria-label="清空" hidden>✕</button>
             <button id="loAddBtn" class="primary" type="button">加入</button>
           </div>
+          <!-- 名称模式的联想层：固定在加入条上方，点卡片 = 立即加入点单（重复点 = 累计） -->
+          <div id="loSug" class="lo-sug" hidden></div>
           <p id="loMeta" class="muted small lo-meta"></p>
           <div id="loList" class="lo-list"></div>
         </div>
@@ -610,6 +635,16 @@
       <div id="loCfg" class="lv-sheetbg" hidden>
         <div class="lv-sheet">
           <p class="lv-sheet-title">设置</p>
+          <!-- 进价/售价显示开关（2026-11-22 老板：做成**两个**，随意单独切换）：
+               开了点单卡片多一行价格，各存各的 localStorage。liveorder.js 接的。 -->
+          <button id="loCfgCost" class="lv-opt lo-opt-toggle" type="button">
+            显示进价<em>点单卡片上多一段「进 ¥…」；再点一次关掉</em>
+            <span id="loCfgCostState" class="lo-opt-state">关</span>
+          </button>
+          <button id="loCfgSale" class="lv-opt lo-opt-toggle" type="button">
+            显示售价<em>点单卡片上多一段「售 ¥…」；再点一次关掉</em>
+            <span id="loCfgSaleState" class="lo-opt-state">关</span>
+          </button>
           <button id="loCfgClear" class="lv-opt lv-danger" type="button">清空所有点单<em>单子全清空；排品表、商品本身不动</em></button>
           <!-- 「好了」同上撤了：点弹层外面灰蒙层就关（liveorder.js 接的）。 -->
         </div>
@@ -921,8 +956,22 @@
       <button id="viewerNext" class="viewer-nav next" type="button" title="下一张（→）">›</button>
       <span id="viewerPos" class="viewer-pos"></span>
       <span id="viewerZoom" class="viewer-zoom" style="display: none"></span>
-      <button id="viewerDel" class="viewer-del">🗑 删除这张</button>
+      <!-- 删除收成一颗圆图标钮（2026-11-21 老板：原来「🗑 删除这张」文字钮占一大块不好看）：
+           线条 SVG 垃圾桶，口径跟顶栏相机那颗一致（viewBox 24、stroke currentColor、1.8 圆头）；
+           点击行为不变，还是有二次确认。 -->
+      <button id="viewerDel" class="viewer-del" type="button" title="删除这张" aria-label="删除这张">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 7h16" />
+          <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+          <path d="M6.5 7l1 12.2a1 1 0 0 0 1 .8h7a1 1 0 0 0 1-.8L17.5 7" />
+          <path d="M10 11v5" />
+          <path d="M14 11v5" />
+        </svg>
+      </button>
       <button id="viewerRetake" class="viewer-retake" style="display: none">🔄 重拍</button>
+      <!-- 只在买家秀灯箱里出现（左下角）：看着买家秀就能继续加，不用退出去找入口 -->
+      <button id="viewerAdd" class="viewer-add" type="button" style="display: none" title="加买家秀" aria-label="加买家秀">＋</button>
     </div>
 
     <!-- ===== 工具箱（2026-10-20，toolkit.js）=====

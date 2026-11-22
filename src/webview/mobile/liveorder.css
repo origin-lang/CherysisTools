@@ -113,11 +113,39 @@
   flex: 1;
   min-width: 0;
   height: 44px;
-  padding: 0 12px;
+  /* 右侧留出 ✕ 的位置（一键清空叠在输入框右边缘里），没字时 ✕ 藏着，右 padding 多一点无感 */
+  padding: 0 34px 0 12px;
   font-size: 16px; /* ⚠️⚠️ 必须 16px 起：小了 iOS 一聚焦整页放大 */
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+/* 一键清空 ✕：叠在输入框右边缘（负 margin 拉进去），有字才露（JS 控制 hidden）。
+   ⚠️ 类名不能沿用 2026-11-17 撤掉的那个「清空」尾巴按钮的旧名——check-mobile-wiring
+   钉着断言见到旧名就报死样式（连注释里的字面量都抓），故叫 .lo-wipe。
+   自己写了 display:flex → [hidden] 显式补 display:none（三次踩过的雷） */
+.lo-wipe {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-left: -36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  min-height: 0;
+  padding: 0;
+}
+.lo-wipe:active {
+  color: var(--brand);
+  background: var(--soft);
+}
+.lo-wipe[hidden] {
+  display: none;
 }
 .lo-addbar button {
   flex: none;
@@ -242,4 +270,187 @@
 }
 #screen-live .lv-sub[hidden] {
   display: none;
+}
+
+/* ---------- 五、编号/名称双模式 + 名称搜索联想层（2026-11-22） ----------
+   老板拍板：一个框**不混着猜**——编号就打编号（现状全保留），名称就搜名称
+   （实时联想、点卡片逐个加入，点了 = 累计，跟再输一遍编号同口径）。
+   切换钮走「大胶囊」口径（裸胶囊、无轨道框、选中实心绿白字——老板只认这种），
+   塞在 44px 的加入条里收成 36px。 */
+.lo-mode {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+.lo-mode button {
+  min-height: 0;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.lo-mode button.on {
+  color: #fff;
+  background: var(--brand);
+}
+/* 名称模式没有「加入」键（点卡片就是加，点了就生效） */
+.lo-addbar button[hidden] {
+  display: none;
+}
+
+/* 联想层：固定在加入条上方（加入条 60px = 8+44+8，再让 1px 给边线）。
+   z-index 与加入条同层 5，压在内容上、在吸顶页签(z4)之上。 */
+.lo-sug {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 61px);
+  z-index: 5;
+  max-height: 50vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px var(--pad) 12px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.08);
+}
+/* 自己写了 display:flex，[hidden] 必须显式补（三次踩过的雷） */
+.lo-sug[hidden] {
+  display: none;
+}
+/* 联想行 = 舒展的小卡片表格行（老板 2026-11-22：原来挤成一坨「每个都很小、图粘在一起」）：
+   图 56px、编号加粗、名称两行封顶、右侧单独一列放售价/已在点单徽标。
+   行高对齐点单卡（.lo-card 64px 图）一个级别，行间 8px 缝，一眼分得清一条是一条。 */
+.lo-sugitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px;
+  text-align: left;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.lo-sugitem:active {
+  background: var(--soft);
+}
+.lo-sugitem .lo-img {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  background: var(--soft);
+  border-radius: 8px;
+  object-fit: cover;
+}
+.lo-sugitem .lo-info {
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+.lo-sugitem .lo-code {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+}
+.lo-sugitem .lo-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2; /* 名称两行封顶：多出来的折进省略号，行高不至于失控 */
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+  word-break: break-all;
+}
+/* 右侧列：售价（主）+ 已在点单徽标（次），竖着排、右对齐 */
+.lo-sugitem .lo-right {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+/* 联想行的价格行（老板二轮拍板：跟点单卡片一模一样——一行绿色「进 ¥26 · 售 ¥36」
+   摆在名称下面，不做右侧竖排）。进/售价常显，不跟卡片那对开关走 */
+.lo-sugitem .lo-sugprices {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 已在点单的徽标：再点一次 = 累计（跟输编号重复加同一条路），绿色描出提醒不用再翻列表 */
+.lo-sugbadge {
+  height: 22px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  background: rgba(35, 168, 132, 0.12);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.lo-sugempty {
+  margin: 4px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- 六、进价/售价显示（2026-11-22） ----------
+   ⚙ 设置子页里一枚开关（老板：要能随意切换）。开了点单卡片多一行「进 / 售」，
+   存本机 localStorage（纯显示偏好，不值得进库同步）。 */
+.lo-card .lo-prices {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ⚙ 开关行：文案往左收，右侧一枚开/关状态胶囊（开=实心绿白字，关=灰） */
+.lo-opt-toggle {
+  position: relative;
+  padding-right: 64px;
+}
+.lo-opt-state {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 40px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.lo-opt-state.on {
+  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
 }

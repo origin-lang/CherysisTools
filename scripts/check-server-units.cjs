@@ -1447,9 +1447,10 @@ let gateCases = 0;
       "重复加入必须 qty+1（不是插第二行）。**别顺手改 seq**：先填先排的顺序是首次点的位置",
     );
     // ⭐ 2026-11-16 晚老板：「重新输入已经被我置灰的品，你需要激活他。置灰就计数变为0，激活就重新1」
+    // ⭐ 2026-11-22 老板改口径：「他被激活后应该放到最后而不是当前位置激活」→ 激活还要挪到队尾（seq=MAX+1）
     ck(
-      /UPDATE live_order SET done = 0, qty = 1 WHERE code = @code/.test(dbSrc2),
-      "重新输入已置灰的品要激活他（done=0、qty=1），不是当普通重复去 +1",
+      /UPDATE live_order SET done = 0, qty = 1, seq = \(SELECT IFNULL\(MAX\(seq\), 0\) \+ 1 FROM live_order\) WHERE code = @code/.test(dbSrc2),
+      "重新输入已置灰的品要激活他（done=0、qty=1）并挪到队尾（seq=MAX+1），不是当普通重复去 +1",
     );
     ck(
       /qty:\s*done\s*\?\s*0\s*:\s*1/.test(dbSrc2),

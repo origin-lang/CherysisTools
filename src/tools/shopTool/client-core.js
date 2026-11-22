@@ -60,6 +60,10 @@ window.toolClients = window.toolClients || {};
       imgStats: {},
       imgStatsLoaded: false,
       imgStatsBusy: false,
+      // 封面悬浮气泡的张数缓存：键 = code，值 = {imgs, show}（卖家图/买家秀张数）。
+      // 悬浮时按编号向 getImageCounts 现查一次，之后本机传/删图由 imagesLoaded 就地改，
+      // 同一个商品悬浮第二次零请求。键还没进缓存的编号才发请求。
+      imgCounts: {},
       // 大图 base64 缓存，键 = `${code}:${文件名}`。键不中的代价只是重新取一次图，
       // 键错中的代价是显示成别的图，所以宁可多取。
       lbFullCache: {},

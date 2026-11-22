@@ -42,27 +42,117 @@ export interface OrderStatParsed {
   qtyMismatch: number;
 }
 
+/** 解析规则（2026-11-21 老板要的「规则上界面 + 可编辑」）：
+ *  把原来写死的四条口径变成参数，默认值就是 2026-11-18 聊定的那套 —— 单测钉着默认行为不许变。 */
+export interface OrderStatRule {
+  /** 一行多商品的段分隔符（";" 同时认全角"；"；"," 认"，"） */
+  seg: string;
+  /** 编号来源分隔符（分段后用它切） */
+  tail: string;
+  /** 取哪一段：tail=最后一个分隔符之后（默认）/ first=第一个之前?不，第一个之后 / all=整段 */
+  pos: "tail" | "first" | "all";
+  /** 编号数字位数上限（1~len 位） */
+  codeLen: number;
+  /** 必须以这个字母开头（空串 = 任意字母） */
+  prefix: string;
+  /** 认 -(A842) 括号形态 */
+  paren: boolean;
+}
+
+export const OST_RULE_DEFAULT: OrderStatRule = {
+  seg: ";",
+  tail: "-",
+  pos: "tail",
+  codeLen: 4,
+  prefix: "",
+  paren: true,
+};
+
+const SEG_ALTS: Record<string, string[]> = {
+  ";": [";", "；"],
+  "、": ["、"],
+  ",": [",", "，"],
+};
+
+/** 外来的规则一律过一遍白名单：字段缺了用默认、非法值打回默认 —— 前端传什么都不能把解析搞哑 */
+export function normOrderStatRule(raw: unknown): OrderStatRule {
+  const r = (raw ?? {}) as Partial<OrderStatRule>;
+  const seg = r.seg && SEG_ALTS[String(r.seg)] ? String(r.seg) : OST_RULE_DEFAULT.seg;
+  const pos = r.pos === "first" || r.pos === "all" ? r.pos : OST_RULE_DEFAULT.pos;
+  const codeLen = r.codeLen === 6 ? 6 : OST_RULE_DEFAULT.codeLen;
+  const prefix = /^[A-Za-z]$/.test(String(r.prefix ?? "")) ? String(r.prefix).toUpperCase() : "";
+  return {
+    seg,
+    tail: typeof r.tail === "string" && r.tail.length > 0 ? r.tail.slice(0, 3) : OST_RULE_DEFAULT.tail,
+    pos,
+    codeLen,
+    prefix,
+    paren: r.paren !== false,
+  };
+}
+
+/** 编号正文正则：字母（或指定开头字母）+ 1~len 位数字，后面不能再跟字母数字（A6380 不当 A638）。
+ *  ⚠️ 编号本体必须套捕获组（m[1] 是调用方取编号的出口），丢组 = 永远提不到（单测抓过） */
+function ostCodeRe(rule: OrderStatRule): RegExp {
+  const letter = rule.prefix
+    ? `[${rule.prefix}${rule.prefix.toLowerCase()}]`
+    : "[A-Za-z]";
+  return new RegExp(`^(${letter}\\d{1,${rule.codeLen}})(?![0-9A-Za-z])`);
+}
+
+/** 按规则把一行名称拆成段（seg 分隔符按白名单映射成半角+全角一组） */
+function ostSplitSegs(nameRaw: string, rule: OrderStatRule): string[] {
+  const alts = SEG_ALTS[rule.seg] || [rule.seg];
+  const re = new RegExp(alts.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+  return nameRaw
+    ? nameRaw
+        .split(re)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    : [];
+}
+
+/** 编号归一：默认（≤4 位）走 extractCodeToken（canonicalCode 那套：大写+补零）。
+ *  codeLen=6 时绕开它 —— canonicalCode 写死「最多 4 位」会把 6 位编号拒掉，
+ *  这条分支只在大改规则时才会走到，自己按同口径归一（大写字母 + 数字补零到 3 位）。 */
+function ostToken(code: string, rule: OrderStatRule): string | null {
+  if (rule.codeLen !== 6) {
+    return extractCodeToken(code);
+  }
+  const m = code.match(/^([A-Za-z])(\d+)$/);
+  return m ? `${m[1].toUpperCase()}${String(Number(m[2])).padStart(3, "0")}` : null;
+}
+
 /** 从名称末段提编号：`-(A842)` → A842；`-A638克罗锆石戒指` → A638；提不到 → null */
-export function codeFromNameTail(raw: unknown): string | null {
+export function codeFromNameTail(raw: unknown, rule: OrderStatRule = OST_RULE_DEFAULT): string | null {
   const s = String(raw ?? "").trim();
-  const idx = s.lastIndexOf("-");
-  if (idx < 0) {
+  if (!s) {
     return null;
   }
-  const tail = s.slice(idx + 1).trim();
+  let tail = s;
+  if (rule.pos !== "all") {
+    const idx = rule.pos === "first" ? s.indexOf(rule.tail) : s.lastIndexOf(rule.tail);
+    if (idx < 0) {
+      return null;
+    }
+    tail = s.slice(idx + rule.tail.length).trim();
+  }
   if (!tail) {
     return null;
   }
+  const re = ostCodeRe(rule);
   // 形态一：整段就是一层括号包着编号（有规格时平台写成 -(A842)）
-  const paren = tail.match(/^[（(]\s*([A-Za-z]\d{1,4})\s*[)）]$/);
-  if (paren) {
-    return extractCodeToken(paren[1]);
+  if (rule.paren) {
+    const paren = tail.match(new RegExp(`^[（(]\\s*([A-Za-z]\\d{1,${rule.codeLen}})\\s*[)）]$`));
+    if (paren) {
+      return ostToken(paren[1], rule);
+    }
   }
   // 形态二：末段以编号开头，后面跟中文规格名（A638克罗锆石戒指）。
   // lookahead 排除「编号后面直接跟数字/字母」的误抓（比如 A6380 不是 A638）。
-  const m = tail.match(/^([A-Za-z]\d{1,4})(?![0-9A-Za-z])/);
+  const m = tail.match(re);
   if (m) {
-    return extractCodeToken(m[1]);
+    return ostToken(m[1], rule);
   }
   return null;
 }
@@ -88,10 +178,11 @@ export function guessOrderColumns(
   return { nameCol, qtyCol };
 }
 
-/** 核心解析：名称列拆段 → 末段提编号 → 聚合（不碰数据库；查库在 handler 里做，单测不用真库） */
+/** 核心解析：名称列拆段 → 按规则提编号 → 聚合（不碰数据库；查库在 handler 里做，单测不用真库） */
 export function parseOrderStat(
   rows: Record<string, unknown>[],
   cols: { nameCol: string; qtyCol: string },
+  rule: OrderStatRule = OST_RULE_DEFAULT,
 ): OrderStatParsed {
   const flat: OrderStatItem[] = [];
   let totalQty = 0;
@@ -103,13 +194,8 @@ export function parseOrderStat(
     const qtyRaw = String(row[cols.qtyCol] ?? "").trim();
     const qty = Math.max(1, Math.floor(Number(qtyRaw) || 1));
     totalQty += qty;
-    // 一行多商品：名称按分号拆段（平台用 `;` 分隔，段与段一一对应不同商品）
-    const nameParts = nameRaw
-      ? nameRaw
-          .split(/[;；]/)
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0)
-      : [];
+    // 一行多商品：名称按规则里的分隔符拆段（平台用 `;` 分隔，段与段一一对应不同商品）
+    const nameParts = ostSplitSegs(nameRaw, rule);
     const segCount = Math.max(nameParts.length, 1);
     // 多商品行每段 1 件（数量列应等于段数）；单商品行数量列就是件数
     const perSeg = segCount > 1 ? 1 : qty;
@@ -118,7 +204,7 @@ export function parseOrderStat(
     }
     for (let i = 0; i < segCount; i++) {
       const nameSeg = nameParts[i] ?? nameRaw;
-      const code = codeFromNameTail(nameSeg) || "";
+      const code = codeFromNameTail(nameSeg, rule) || "";
       if (!code) {
         noCodeCount++;
         noCodeQty += perSeg;
@@ -252,8 +338,11 @@ export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
       });
     },
 
-    /** 按选定的两列跑统计（每次都重读文件：文件可能刚被重新导出过） */
+    /** 按选定的两列跑统计（每次都重读文件：文件可能刚被重新导出过）。
+     *  msg.rule 可带自定义解析规则（界面上「解析规则」折叠块编辑的）；不带 = 默认口径 */
     orderStatRun(msg) {
+      const rule = normOrderStatRule(msg.rule);
+      const isCustom = JSON.stringify(rule) !== JSON.stringify(OST_RULE_DEFAULT);
       const fp = String(msg.path ?? "");
       const cols = {
         nameCol: String(msg.nameCol ?? "").trim(),
@@ -274,7 +363,12 @@ export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
       if (!sheet) {
         return;
       }
-      const parsed = parseOrderStat(sheet.rows, cols);
+      if (isCustom) {
+        log(
+          `ℹ使用自定义解析规则：段分隔=${rule.seg} 编号取「${rule.tail}」${rule.pos === "tail" ? "之后" : rule.pos === "first" ? "之后（第一个）" : "整段"}、字母=${rule.prefix || "任意"}、位数≤${rule.codeLen}${rule.paren ? "、认括号" : ""}`,
+        );
+      }
+      const parsed = parseOrderStat(sheet.rows, cols, rule);
       // 查库：库里有没有 / 在不在售 / 库内名称（无编号行不带库信息）
       const rows = parsed.items.map((it) => {
         if (!it.code) {
@@ -338,6 +432,25 @@ export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
           unknownCount: unknown.length,
         },
       });
+    },
+
+    /** 试跑解析规则：把文本框里的几行订单名称按规则各拆一遍，回每段的编号
+     *  （纯函数不碰库不碰文件；前端即时显示「→ A842 / → 提不到」） */
+    orderStatTry(msg) {
+      const rule = normOrderStatRule(msg.rule);
+      const lines = String(msg.text ?? "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 20);
+      const segs = lines.map((line) => {
+        const parts = ostSplitSegs(line, rule);
+        return {
+          line,
+          parts: parts.map((p) => ({ name: p, code: codeFromNameTail(p, rule) || "" })),
+        };
+      });
+      post({ type: "orderStatTry", segs }, { toRequester: true });
     },
 
     /** 导出：前端把当前表（含排序后的顺序）回传，这里写 Excel。纯读库 + 写新文件 */

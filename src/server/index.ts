@@ -34,6 +34,7 @@ import { initDB, closeDB, getDB, getDBPath } from "../tools/shopTool/db.js";
 import { effectiveImageDir, initImageDirConfig, resolveImageDir } from "../tools/shopTool/imageDir.js";
 import {
   listImageFiles,
+  SHOW_DIRNAME,
   sharedThumbRoot,
   thumbToCachedBase64,
   midToCachedBase64,
@@ -467,7 +468,9 @@ async function main(): Promise<void> {
       sendJson(res, 404, { ok: false, error: "服务端还没配图片根目录（--image-dir）" });
       return;
     }
-    const folder = path.join(dir, code);
+    // show=1 = 买家秀（2026-11-21）：读商品夹内的「买家秀」子夹，跟卖家图同一个文件名白名单
+    const show = url.searchParams.get("show") === "1";
+    const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
     const files = listImageFiles(folder);
     // 不传 name 就是封面（与扩展同一条口径：夹里按加入时间排的第一张）
     const file = name ? (files.includes(name) ? name : null) : files[0] || null;
@@ -861,7 +864,10 @@ async function main(): Promise<void> {
           return;
         }
         const dir = resolveImgDir();
-        const names = dir ? listImageFiles(path.join(dir, code)) : [];
+        // show=1 = 买家秀子夹的清单（2026-11-21）：同一条 listImageFiles 规则，目录不同
+        const show = url.searchParams.get("show") === "1";
+        const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
+        const names = dir ? listImageFiles(folder) : [];
         sendJson(res, 200, { ok: true, code, names });
         return;
       }
