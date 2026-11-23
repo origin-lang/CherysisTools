@@ -1275,7 +1275,9 @@ function onMessage(msg) {
       // 导出对话框的「水印摘要」：值来自图片水印小工具保存的那份设置（后端只读）
       const hint = document.getElementById("eoWmHint");
       if (hint) {
-        hint.textContent = `${msg.summary} · ${msg.scale}×`;
+        // 只在真放大时才显示「×N」；1×（默认）= 跟小工具预览一模一样，不用打扰
+        const scaleTag = Number(msg.scale) > 1 ? ` · ${msg.scale}×` : "";
+        hint.textContent = `${msg.summary}${scaleTag}`;
         hint.title = "来自「图片水印」小工具，点右边「调整」去改";
       }
       break;

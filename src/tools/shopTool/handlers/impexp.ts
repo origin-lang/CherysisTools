@@ -12,11 +12,11 @@ import { firstImageFile } from "../images.js";
 import { DEFAULT_PARAMS, WmParams, normParams, applyWatermark, MODE_LABELS } from "../../watermarkTool/engine.js";
 
 /**
- * 表格水印的放大倍数（2026-11-22 老板定）：Excel 里图片只画 88px 宽，面板那套水印
- * 缩下去不到 1.5px 高、连影子都看不见；放大 3 倍后双击放大看图刚好能读出「AOTD轻奢」。
- * 想整体调大/调小就改这一个数。
+ * 表格水印的放大倍数（2026-11-23 老板定：**改回 1×**）。
+ * 之前试过 3×（怕 88px 格子里看不见），结果「在工具里调小了、导出还是老大」——
+ * 所见即所得更重要，现在导出 = 预览看到的样子。以后想整体放大就改这一个数。
  */
-const WM_TABLE_SCALE = 3;
+const WM_TABLE_SCALE = 1;
 /** 和水印小工具共用同一个配置键（改一边等于两边都改，这是有意的） */
 const PREFS_KEY = "wmTool.params";
 
@@ -288,9 +288,10 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             log(`⚠${list.length} 行中有 ${failed} 行图片读取失败已留空，成功嵌入 ${embedded} 行`);
           }
           if (wmParams) {
+            const scaleTag = WM_TABLE_SCALE > 1 ? ` · ${WM_TABLE_SCALE}×` : "";
             log(
               wmDone > 0
-                ? `✅已给 ${wmDone} 张图打上水印（${wmParams.text || "仅图标"} · ${wmParams.mode} · ${WM_TABLE_SCALE}×，参数来自「图片水印」小工具）`
+                ? `✅已给 ${wmDone} 张图打上水印（${MODE_LABELS[wmParams.mode] || wmParams.mode}${scaleTag}，参数来自「图片水印」小工具）`
                 : "‼勾了加水印，但没有一张图处理成功",
             );
           }
