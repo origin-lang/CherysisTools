@@ -112,7 +112,7 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run compile && pnpm run check:parity && pnpm run check:webserver && pnpm run check:server && pnpm run check:mobile && pnpm run check:longtask",
+    "vscode:prepublish": "pnpm run compile && pnpm run check:parity && pnpm run check:webserver && pnpm run check:server && pnpm run check:mobile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "pnpm run compile && pnpm run lint && pnpm run check:parity && pnpm run check:webserver && pnpm run check:server && pnpm run check:mobile && pnpm run check:longtask",

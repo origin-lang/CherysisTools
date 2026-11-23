@@ -76,10 +76,10 @@ export function normText(
   if (spec?.noSpace && /\s/.test(s)) {
     return { ok: false, msg: `${label}不能包含空格`, value: s, truncated: false };
   }
-  // 名称不能以数字开头（2026-11-23 老板定的规矩）。只拦**新写入**的值：
-  // 库里已经存在的数字开头名称不受影响（不改名就永远不会再过这道闸）。
-  // 导入那条路故意不传这个开关 —— 老表格重导不能被无声拦死。
-  if (opts?.noLeadDigit && /^[0-9]/.test(s)) {
+  // 名称不能以数字开头（2026-11-23 老板定的规矩）。**默认拦**（与前端 sanitizeProductField
+  // 同口径，parity 拍的就是默认行为）；库里已有的数字开头名称不受影响 —— 规则只在写入时跑。
+  // 只有 Excel 导入那条路显式传 noLeadDigit:false 绕开（老表格重导不能被无声拦死）。
+  if (field === "name" && opts?.noLeadDigit !== false && /^[0-9]/.test(s)) {
     return { ok: false, msg: `${label}不能以数字开头`, value: s, truncated: false };
   }
   const truncated = s.length > (spec?.max ?? Number.POSITIVE_INFINITY);

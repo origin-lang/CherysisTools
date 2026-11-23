@@ -235,7 +235,10 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
           if (has(key)) {
             writes.push({
               field: key as ImportWritableField,
-              value: normText(key as "name" | "category" | "series" | "purchase_link", getv(key)).value,
+              value: normText(key as "name" | "category" | "series" | "purchase_link", getv(key), {
+                // 导入不拦数字开头名称（老板口径）：老表格重导不能被无声拦死
+                noLeadDigit: false,
+              }).value,
             });
           }
         }
@@ -334,7 +337,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         const idx = importFields.indexOf(key);
         return idx >= 0 ? String(parts[idx] ?? "") : "";
       };
-      const name = normText("name", get("name")).value || code;
+      const name = normText("name", get("name"), { noLeadDigit: false }).value || code; // 导入不拦
       const category = normText("category", get("category")).value;
       const series = normText("series", get("series")).value;
       // 等级列缺失或认不出来 → 回退 0（自定义），不是 1
