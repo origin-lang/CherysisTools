@@ -1295,12 +1295,14 @@ function onMessage(msg) {
         sales: "销售流水",
         settles: "月度结算",
         live: "排品清单",
+        wmImages: "水印图片",
       };
       const units = {
         products: "条",
         sales: "条",
         settles: "个月",
         live: "款",
+        wmImages: "张",
       };
       const scope =
         kind === "products"

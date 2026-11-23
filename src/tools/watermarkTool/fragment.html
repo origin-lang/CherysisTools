@@ -25,7 +25,8 @@
         min-width: 0;
       }
       input,
-      select {
+      select,
+      textarea {
         background: var(--vscode-input-background);
         color: var(--vscode-input-foreground);
         border: 1px solid var(--vscode-input-border, transparent);
@@ -33,6 +34,11 @@
         padding: 4px 6px;
         font-size: 12px;
         font-family: inherit;
+      }
+      textarea {
+        resize: none;
+        line-height: 1.4;
+        white-space: pre;
       }
       input[readonly] {
         opacity: 0.85;
@@ -209,7 +215,9 @@
 
     <div class="wm-params">
       <label class="form-label">水印文字</label>
-      <input id="wm_text" type="text" value="AOTD轻奢" placeholder="留空 = 只画图标" />
+      <!-- 文字支持 1~2 行（2026-11-23 老板：如 cheris / 克里希斯，两行自动居中对齐）；
+           回车换行，行数多了截到 2 行。单行用法跟以前完全一样 -->
+      <textarea id="wm_text" rows="2" maxlength="60" placeholder="留空 = 只画图标&#10;要两行就按回车换行，两行会自动居中对齐"></textarea>
 
       <label class="form-label">水印方式</label>
       <div class="wm-modes">

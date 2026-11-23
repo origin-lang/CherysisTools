@@ -238,6 +238,26 @@
   var money = function (v) {
     return "¥" + (Math.round(num(v) * 100) / 100).toLocaleString("zh-CN");
   };
+  // 进价隐藏（2026-11-23 老板：偶尔把列表展示给别人看，不想露进价）。
+  // 存本机 localStorage（跟设备走，不写共享库），⚙设置 → 页面配置里有开关。
+  // 隐藏时所有进价渲染点统一显示 **；编辑入口一并锁住（不然 sheet 一弹数字就露馅了）。
+  var costHidden = function () {
+    try {
+      return localStorage.getItem("cherysis_hide_cost") === "1";
+    } catch (e) {
+      return false;
+    }
+  };
+  var setCostHidden = function (on) {
+    try {
+      localStorage.setItem("cherysis_hide_cost", on ? "1" : "0");
+    } catch (e) {
+      /* 隐私模式下存不了就算了，本次会话内仍生效 */
+    }
+  };
+  var costText = function (v) {
+    return costHidden() ? "**" : money(v);
+  };
 
   // ---------- 与后端的通道 ----------
   var token = (function () {
@@ -273,6 +293,14 @@
   var clientId = "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
   /** 一条消息 = 一次 POST；回包里的 posts 按序喂给 handlePost，logs 进底部状态条 */
+  /** 后端这次回包里「失败 toast」的文本；没有就是空串 */
+  function opFailedText(j) {
+    var t = ((j && j.posts) || []).filter(function (m) {
+      return m && m.type === "toast" && m.bad;
+    })[0];
+    return t ? String(t.text || "") : "";
+  }
+
   function invoke(type, payload) {
     var msg = Object.assign({ type: type }, payload || {});
     return fetch("/api/invoke", {
@@ -1366,7 +1394,7 @@
               "<div>" +
               '<span class="cost">' +
               (isSet ? "合进 " : "进 ") +
-              money(isSet && ss ? ss.sumCost : p.cost_price) +
+              (costHidden() ? "**" : money(isSet && ss ? ss.sumCost : p.cost_price)) +
               "</span> → " +
               money(p.sale_price) +
               "</div>" +
@@ -1479,14 +1507,14 @@
       '" alt="" onerror="this.outerHTML=\'<span class=&quot;tblpic-no&quot;>无图</span>\'" /></td>' +
       (isSet
         ? '<td class="num mut" title="子商品进价合计（现算，不落库）">' +
-          (ss ? "合 " + money(ss.sumCost) : "…") +
+          (ss ? "合 " + (costHidden() ? "**" : money(ss.sumCost)) : "…") +
           "</td>"
         : '<td class="num ed' +
           selClass(p, "cost_price") +
           '" data-ed="cost_price" title="' +
-          esc(money(p.cost_price)) +
+          esc(costHidden() ? "已隐藏" : money(p.cost_price)) +
           '">' +
-          money(p.cost_price) +
+          (costHidden() ? "**" : money(p.cost_price)) +
           "</td>") +
       '<td class="num ed' +
       selClass(p, "sale_price") +
@@ -1592,6 +1620,11 @@
       return;
     }
     var field = cell.dataset.ed;
+    // 进价隐藏时锁编辑：sheet 一弹就是明文数字，藏了等于没藏（⚙设置 → 页面配置里恢复）
+    if (field === "cost_price" && costHidden()) {
+      toast("进价已隐藏，先到 设置 → 页面配置 里恢复", true);
+      return;
+    }
     if (editing) {
       commitEdit(true); // 换一格改：先结算上一格（值没变等于没改）
     }
@@ -1733,7 +1766,13 @@
       return;
     }
     var isStock = ed.field === "stock";
-    var before = isStock ? num(p.stockTotal) : num(p[ed.field]);
+    // 回滚要用的「原值」：文本列（名称等）必须留**字符串**——num() 对非数字文本会落到 ||0，
+    // 回滚写回去名称就变成 0（2026-11-23 老板实测：改数字开头名称被拒后格子上显示 0）
+    var before = isStock
+      ? num(p.stockTotal)
+      : ed.txt
+        ? String(p[ed.field] === undefined || p[ed.field] === null ? "" : p[ed.field])
+        : num(p[ed.field]);
     var beforeManual = num(p.price_manual); // 等级那一格的回滚要连 price_manual 一起还原
     // 乐观更新：先让格子显示新值，请求失败再回滚（列表里改一个数还要等网络会显得很卡）
     applyLocal(p, ed.field, v);
@@ -1747,8 +1786,8 @@
         // 业务层的失败（handler 里 log 一句 ❌ 就 return 了）走的是 ok:false —— 请求本身是 200，
         // 所以不会进 catch。这里必须自己当失败处理，否则表现就是"格子闪一下又变回去，
         // 什么提示都没有"（user 报的"动不了"有一半是这个）
-        if (j && j.ok === false) {
-          throw new Error(j.error || "写入失败");
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "写入失败");
         }
         // 改进价 / 改等级：后端会把售价按规则重算（product.ts），本地只改了一个字段，
         // 不回读的话这一行会显示旧的售价，看着像没改成功
@@ -2701,6 +2740,18 @@
   function renderPageConfig() {
     $("galleryZoomRow").innerHTML = zoomTierButtons("gallery", galleryZoom);
     $("tableZoomRow").innerHTML = zoomTierButtons("table", zoom);
+    // 进价隐藏开关（2026-11-23）：本机开关，点了立即生效并重画列表
+    var btn = $("costHideBtn");
+    if (btn) {
+      btn.textContent = costHidden() ? "进价已隐藏，点这里恢复" : "隐藏进价（显示 **）";
+      btn.classList.toggle("on", costHidden());
+      btn.onclick = function () {
+        setCostHidden(!costHidden());
+        renderPageConfig();
+        renderList();
+        toast(costHidden() ? "进价已隐藏（显示 **）" : "进价已恢复显示", false);
+      };
+    }
   }
 
   function zoomTierButtons(kind, cur) {
@@ -2932,7 +2983,7 @@
     }
     sum.innerHTML =
       '<div><div class="k">合计进价</div><div class="v">' +
-      money(sumCost) +
+      (costHidden() ? "**" : money(sumCost)) +
       "</div></div>" +
       '<div><div class="k">合计售价</div><div class="v">' +
       money(sumSale) +
@@ -3021,7 +3072,7 @@
               esc(it.name || "") +
               "</span>" +
               '<span class="sp">进 ' +
-              money(it.cost_price) +
+              (costHidden() ? "**" : money(it.cost_price)) +
               " / 售 " +
               money(it.sale_price) +
               "</span>" +
@@ -3386,7 +3437,8 @@
     // 编号可改：它是图片目录名/导入锚点，改号时后端会把图片文件夹一起改名（格式/重复这里先拦）。
     $("fCode").value = p.code || "";
     $("fName").value = p.name || "";
-    $("fCost").value = num(p.cost_price);
+    $("fCost").value = costHidden() ? "**" : num(p.cost_price);
+    $("fCost").disabled = costHidden(); // 隐藏时连改都不让改，不然一点输入框数字就露出来了
     $("fSale").value = num(p.sale_price);
     fillDetailGradeSelect(p.grade, p.price_manual);
     $("fStock").value = num(p.stockTotal);
@@ -3989,6 +4041,11 @@
     }
     var el = $(cfg[0]);
     var key = cfg[1];
+    // 进价隐藏时锁编辑（输入框已置灰，这里兜一道）
+    if (key === "cost_price" && costHidden()) {
+      toast("进价已隐藏，先到 设置 → 页面配置 里恢复", true);
+      return;
+    }
     var kind = cfg[2];
     var typed = String(el.value || "");
     var raw = typed.trim();
@@ -4054,8 +4111,8 @@
     invoke(msg, payload)
       .then(function (j) {
         // 同列表那条路：业务层的失败是 ok:false（HTTP 还是 200），不当失败处理就会静默退回原值
-        if (j && j.ok === false) {
-          throw new Error(j.error || "写入失败");
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "写入失败");
         }
       })
       .catch(function (err) {
@@ -4384,7 +4441,7 @@
     // ⚠️ money() 自己就带 "¥"（见文件顶部），前面**绝不能再拼 "¥ "** ——
     // 2026-10-26 晚这里拼重了，页面上显示成「¥ ¥5」，老板一眼看出来。
     // 口径跟详情页 renderSetSum 一致：符号只由 money() 出，这一层只加正负号和说明。
-    costEl.textContent = known ? money(sumCost) : "—";
+    costEl.textContent = known ? (costHidden() ? "**" : money(sumCost)) : "—";
     var mySale = num($("nSale") ? $("nSale").value : 0);
     diffEl.className = "nval";
     if (!known || mySale <= 0) {

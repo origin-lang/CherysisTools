@@ -138,22 +138,30 @@ export function unitContent(p: WmParams, U: number, scale = 1): string {
   const iconFn = ICONS[p.icon] || ICONS.diamond;
   const iconSvg = iconFn(st);
   const parts: string[] = [];
+  // 文字支持 1~2 行（2026-11-23 老板：如 cheris / 克里希斯）：按换行拆，
+  // 每行**各自居中**（text-anchor=middle），整块（图标+文字）绕单元中心对称排布 ——
+  // 单行时和旧版一个像素都不差（偏移量公式在 n=1 时退化为原值）。
+  const lines = p.text.split(/\r?\n/).map((t) => t.trim()).filter((t) => t.length);
+  const n = Math.max(1, lines.length);
+  const fontPx = p.fontPx * scale;
+  const lh = fontPx * 1.3; // 行距
+  const drop = ((n - 1) * lh) / 2; // 多行时整体上抬半份，保持视觉重心在单元中心
   if (p.starR > 0) {
     // ⚠️ 图标中心的抬升、文字顶的偏移都必须乘 s（跟图标一起缩放）——
     //    固定 13/4px 在大图上会让构图比例失真（2026-11-22「有些大有些小」的另一半根因）
     parts.push(
-      `<g transform="translate(${cx.toFixed(1)},${(cy - 13 * s).toFixed(1)}) scale(${s.toFixed(3)})">${iconSvg}</g>`,
+      `<g transform="translate(${cx.toFixed(1)},${(cy - 13 * s - drop).toFixed(1)}) scale(${s.toFixed(3)})">${iconSvg}</g>`,
     );
   }
-  if (p.text.trim()) {
+  lines.forEach((line, i) => {
     // baseline ≈ 文字顶 + 0.8×字号（和 PIL textbbox 的视觉位置对齐）
-    const fontPx = p.fontPx * scale;
+    const baseline = cy + 4 * s + fontPx * 0.8 + i * lh - drop;
     parts.push(
-      `<text x="${cx}" y="${(cy + 4 * s + fontPx * 0.8).toFixed(1)}" text-anchor="middle" ` +
+      `<text x="${cx}" y="${baseline.toFixed(1)}" text-anchor="middle" ` +
         `font-family="SimHei, 'Microsoft YaHei', sans-serif" font-size="${fontPx.toFixed(1)}" ` +
-        `fill="${p.color}">${escXml(p.text)}</text>`,
+        `fill="${p.color}">${escXml(line)}</text>`,
     );
-  }
+  });
   return parts.join("");
 }
 
@@ -313,14 +321,24 @@ async function renderUnitTile(
   scale: number,
 ): Promise<{ data: Buffer; size: number }> {
   const U = p.unit * scale;
-  // 文字可能比单元框宽（文案长时），瓦片要按"能被内容撑出的最大范围"留够
-  const textW = p.text.trim() ? p.text.length * p.fontPx * scale * 1.15 + 8 : 0;
+  // 文字可能比单元框宽/高（文案长或多行时），瓦片按"能被内容撑出的最大范围"留够，
+  // 内容永远以画布中心为锚（offX/offY = (size-U)/2，单元中心 = 画布中心，与 ch 无关）
+  const lines = p.text.split(/\r?\n/).map((t) => t.trim()).filter((t) => t.length);
+  const n = Math.max(1, lines.length);
+  const lh = p.fontPx * scale * 1.3;
+  const s = (p.starR / 10) * scale;
+  const widest = lines.length ? Math.max(...lines.map((t) => t.length)) : 0;
+  const textW = widest ? widest * p.fontPx * scale * 1.15 + 8 : 0;
+  // 总高 = 图标半截(13s+10s) + 文字块下探(4s + n×行距 + 0.3×字号下伸)
+  const contentH = p.starR > 0 ? 13 * s + 10 * s + 4 * s + n * lh + p.fontPx * scale * 0.3 : n * lh + 8;
   const cw = Math.max(U, textW);
-  const ch = U;
+  const ch = Math.max(U, contentH);
   const th = (p.angle * Math.PI) / 180;
   const cos = Math.abs(Math.cos(th));
   const sin = Math.abs(Math.sin(th));
-  const size = Math.ceil(cw * cos + ch * sin) + 4;
+  // 画布取正方形、边长 = 旋转后包围盒的**长边**（cw/ch 悬殊时短边方向也装得下），
+  // 内容永远以画布中心为锚（offX/offY = (size-U)/2，单元中心 = 画布中心，与 ch 无关）
+  const size = Math.ceil(Math.max(cw * cos + ch * sin, cw * sin + ch * cos)) + 4;
   const offX = (size - U) / 2;
   const offY = (size - U) / 2;
   const svg =

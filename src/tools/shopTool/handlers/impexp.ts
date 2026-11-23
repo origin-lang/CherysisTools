@@ -8,7 +8,7 @@ import { getDB, Product } from "../db.js";
 import { net } from "../salesModel.js";
 import { fileStamp } from "../pricing.js";
 import { PRODUCT_FIELD_ORDER } from "../productFields.js";
-import { firstImageFile } from "../images.js";
+import { firstImageFile, listImageFiles } from "../images.js";
 import { DEFAULT_PARAMS, WmParams, normParams, applyWatermark, MODE_LABELS } from "../../watermarkTool/engine.js";
 
 /**
@@ -68,7 +68,8 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
       const p = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
       post({
         type: "wmInfo",
-        summary: `${p.text || "仅图标"} · ${MODE_LABELS[p.mode] || p.mode} · ${p.opacity}%`,
+        // 文字可能是两行（textarea），摘要压成一行展示
+        summary: `${(p.text || "仅图标").split(/\r?\n/).filter(Boolean).join(" / ") || "仅图标"} · ${MODE_LABELS[p.mode] || p.mode} · ${p.opacity}%`,
         scale: WM_TABLE_SCALE,
       });
     },
@@ -509,6 +510,78 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         } catch {
           /* 忽略 */
         }
+      }
+    },
+
+    /**
+     * 批量导出水印图片（2026-11-23 老板加的）：勾选的商品 → 选一个文件夹 →
+     * 每款图片夹里的**全部卖家图**（买家秀子夹不算）打上水印，平铺放进所选文件夹，
+     * 文件名 = 原图名_水印.jpg，重名自动排 -2/-3，绝不覆盖。
+     * 参数 = 「图片水印」小工具那套，1× 所见即所得（跟导出表格加水印同一口径）。
+     */
+    async exportWmImages(msg) {
+      const codes = Array.isArray(msg.codes)
+        ? (msg.codes as unknown[]).map(String).filter(Boolean)
+        : [];
+      if (!codes.length) {
+        post({ type: "toast", text: "先勾选商品再导出水印图片" });
+        return;
+      }
+      const dir = await ctx.selectFolder("选择水印图片存放目录");
+      if (!dir) {
+        return;
+      }
+      try {
+        const imageDir = h.imageDir();
+        if (!imageDir) {
+          log("‼未设置图片目录，导不出图");
+          return;
+        }
+        const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
+        let done = 0;
+        let fail = 0;
+        let total = 0;
+        for (const code of codes) {
+          const folder = path.join(imageDir, code);
+          // 命名 = 编号_水印.jpg 这种（2026-11-23 老板定）：一款多图按加入顺序排
+          // A001_水印.jpg / A001_水印2.jpg / A001_水印3.jpg（第 1 张就是封面）
+          let idx = 0;
+          for (const name of listImageFiles(folder)) {
+            total++;
+            idx++;
+            try {
+              const fp = path.join(folder, name);
+              const buf = await fs.promises.readFile(fp);
+              const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp));
+              const base = idx === 1 ? `${code}_水印.${r.ext}` : `${code}_水印${idx}.${r.ext}`;
+              // 同一文件夹里已经有同名（比如导过一次）就排 -2/-3，绝不覆盖
+              let target = path.join(dir, base);
+              let n = 2;
+              while (fs.existsSync(target)) {
+                target = path.join(dir, `${code}_水印-${n}.${r.ext}`);
+                n++;
+              }
+              await fs.promises.writeFile(target, r.buf);
+              done++;
+              // 12MP 一张约 0.3s，几十张时给个进度，别让它看起来像卡死
+              if (done % 10 === 0) {
+                log(`⏳水印图片已处理 ${done} 张…`);
+              }
+            } catch {
+              fail++;
+            }
+          }
+        }
+        if (total === 0) {
+          log(`‼勾选的 ${codes.length} 款里一张图都没找到（图片目录「${imageDir}」）`);
+        } else {
+          log(
+            `✅水印图片已导出 ${done} 张${fail ? `，失败 ${fail} 张` : ""} → ${dir}`,
+          );
+        }
+        post({ type: "exportDone", kind: "wmImages", count: done, path: dir });
+      } catch (err: any) {
+        log(`❌导出水印图片失败：${err.message}`);
       }
     },
 

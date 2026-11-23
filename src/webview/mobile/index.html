@@ -522,6 +522,13 @@
             <div class="zoomtiers" id="tableZoomRow"></div>
             <p class="muted small">与列表页筛选区里那三个按钮（A− / 100% / A＋）是同一个设置，改哪边都一样。</p>
           </div>
+          <!-- 进价隐藏（2026-11-23 老板：偶尔展示给别人看，不想露进价）。
+               只影响这台设备（localStorage），所有进价渲染点统一 **，编辑入口一并锁住。 -->
+          <div class="card">
+            <h3>进价隐藏（给别人看时用）</h3>
+            <div class="zoomtiers"><button id="costHideBtn" type="button" class="zoomtier"></button></div>
+            <p class="muted small">打开后画册/列表/详情里的进价都显示 **，别人看不到数字；再点一下就恢复。只影响这台设备，不影响别人。</p>
+          </div>
         </div>
 
         <!-- 日志页签：排查时才看的东西（普通用户的操作结果都走 #toast 那个浮层）。

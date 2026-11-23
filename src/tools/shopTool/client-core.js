@@ -244,9 +244,14 @@ window.toolClients = window.toolClients || {};
         if (spec.required && !s) {
           return { ok: false, msg: `${spec.label}不能为空` };
         }
-        if (spec.noSpace && /\s/.test(s)) {
-          return { ok: false, msg: `${spec.label}不能包含空格` };
-        }
+      if (spec.noSpace && /\s/.test(s)) {
+        return { ok: false, msg: `${spec.label}不能包含空格` };
+      }
+      // 名称不能以数字开头（2026-11-23 老板定的规矩，服务端 normText 同步拦截）。
+      // 只拦**新输入**的值：库里已有的数字开头名称不改名就不会再过这里。
+      if (field === "name" && /^[0-9]/.test(s)) {
+        return { ok: false, msg: "名称不能以数字开头" };
+      }
         const truncated = s.length > spec.max;
         if (truncated) {
           s = s.slice(0, spec.max);

@@ -119,6 +119,14 @@ let pendingImport: PendingImportPlan | null = null;
 // 商品管理域：新建/编辑/清点/上下架/删除/批量/入库/导入
 export function productHandlers(h: HandlerCtx): Record<string, Handler> {
   const { db, log, post } = h;
+  // 校验不过的统一出口：日志留痕 + **当场弹红色 toast**（bad:true，手机端靠它判失败回滚，
+  // 见 mobile/app.js invoke 里的 __opFailed —— 不带 bad 的 toast 手机端只展示、不当失败）。
+  // 以前只写日志，抽屉/列表那头等着「已保存」的回推，等不到又没弹窗，
+  // 老板看到的就是「改不了但一声不吭」（2026-11-23 名称数字开头那次踩的）。
+  const reject = (m: string) => {
+    log(`❌${m}`);
+    post({ type: "toast", text: m, bad: true });
+  };
 
   // 无副作用的导入解析：与旧 importProducts 逐行决策一致，但只收集"计划"不落库。
   // ensureRule 的默认规则是确定性的（cost*1.5 → +0.88），预览用
@@ -380,7 +388,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
     addProduct(msg) {
       const code = canonicalCode(msg.code, activePrefix());
       if (!code) {
-        log("❌编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
+        reject("编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
         return;
       }
       // ===== 套装（可整体移除）=====
@@ -388,20 +396,20 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       // 只在入口守一次，之后（改号、导入）都沿用同一条口径，前缀与 kind 就永远不会打架。
       const isSet = Number(msg.kind) === 1;
       if (isSet && !looksLikeSet(code)) {
-        log(`❌套装的编号必须以 T 开头（现在是 ${code}）`);
+        reject(`套装的编号必须以 T 开头（现在是 ${code}）`);
         return;
       }
       if (!isSet && looksLikeSet(code)) {
-        log(`❌${code} 是 T 开头的编号，T 是套装专用。请把类型选成「套装」，或换个编号`);
+        reject(`${code} 是 T 开头的编号，T 是套装专用。请把类型选成「套装」，或换个编号`);
         return;
       }
       if (db.getProductByCode(code)) {
-        log(`❌编号 ${code} 已存在`);
+        reject(`编号 ${code} 已存在`);
         return;
       }
-      const nameR = normText("name", msg.name);
+      const nameR = normText("name", msg.name, { noLeadDigit: true });
       if (!nameR.ok) {
-        log(`❌${nameR.msg}`);
+        reject(nameR.msg);
         return;
       }
       const categoryR = normText("category", msg.category);
@@ -410,29 +418,29 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       const remarkR = normText("remark", msg.remark);
       for (const r of [categoryR, seriesR, linkR]) {
         if (!r.ok) {
-          log(`❌${r.msg}`);
+          reject(r.msg);
           return;
         }
       }
       const cost = normMoney("cost_price", msg.costPrice);
       if (!cost.ok) {
-        log(`❌${cost.msg}`);
+        reject(cost.msg);
         return;
       }
       const sale = normMoney("sale_price", msg.salePrice);
       if (!sale.ok) {
-        log(`❌${sale.msg}`);
+        reject(sale.msg);
         return;
       }
       // 缺省 0（自定义）：售价没填就先留空，等级规则表默认也是空的
       const grade = normGrade(msg.grade);
       if (!grade.ok) {
-        log(`❌${grade.msg}`);
+        reject(grade.msg);
         return;
       }
       const initialStock = normInt("stockTotal", msg.initialStock);
       if (!initialStock.ok) {
-        log(`❌${initialStock.msg}`);
+        reject(initialStock.msg);
         return;
       }
       // ===== 套装（可整体移除）===== 新建套装当场带的子编号（2026-10-26）。
@@ -443,15 +451,15 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         for (const raw of Array.isArray(msg.childCodes) ? msg.childCodes : []) {
           const cc = canonicalCode(raw, activePrefix());
           if (!cc || cc === code) {
-            log(`❌子编号「${raw}」不合法（或与套装自己同号）`);
+            reject(`子编号「${raw}」不合法（或与套装自己同号）`);
             return;
           }
           if (!db.getProductByCode(cc)) {
-            log(`❌子编号 ${cc} 不在库里，先建普通商品再组套装`);
+            reject(`子编号 ${cc} 不在库里，先建普通商品再组套装`);
             return;
           }
           if (looksLikeSet(cc)) {
-            log(`❌${cc} 本身是套装，套装不能套套装`);
+            reject(`${cc} 本身是套装，套装不能套套装`);
             return;
           }
           if (childCodes.includes(cc)) {
@@ -519,7 +527,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       const id = Number(msg.id);
       const product = db.getProductById(id);
       if (!product) {
-        log("❌商品不存在");
+        reject("商品不存在");
         return;
       }
       const snap = h.snapshot();
@@ -527,7 +535,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       if (field === "code") {
         const code = canonicalCode(msg.value, activePrefix());
         if (!code) {
-          log("❌编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
+          reject("编号格式错误（应形如 A001 或 L007：1 个字母 + 数字，3 位补零，最多 4 位）");
           return;
         }
         // ===== 套装（可整体移除）=====
@@ -535,16 +543,16 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         // 理由见 docs/套装-设计方案.md 决策 3 —— 改号会连带重命名图片文件夹，一旦还顺带
         // 换了商品身份，事后无法追查；锁住这一点，前缀和 kind 就永远不会打架。
         if (looksLikeSet(code) !== looksLikeSet(product.code)) {
-          log(
+          reject(
             Number(product.kind) === 1
-              ? `❌${product.code} 是套装，只能改成 T 开头的编号`
-              : `❌T 开头的编号是套装专用，普通商品不能改成 ${code}`,
+              ? `${product.code} 是套装，只能改成 T 开头的编号`
+              : `T 开头的编号是套装专用，普通商品不能改成 ${code}`,
           );
           return;
         }
         const exist = db.getProductByCode(code);
         if (exist && exist.id !== id) {
-          log(`❌编号 ${code} 已存在`);
+          reject(`编号 ${code} 已存在`);
           return;
         }
         const oldCode = product.code;
@@ -563,9 +571,10 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         // ===== 套装（可整体移除）===== 关联表里存的是编号，改号必须跟着改，否则套装清单会指向旧编号
         db.renameSetCodes(oldCode, code);
       } else if (field === "name" || field === "category" || field === "series" || field === "purchase_link" || field === "remark") {
-        const r = normText(field, msg.value);
+        // 名称带 noLeadDigit：改出来的新名称不能以数字开头（库里已有的旧名称不动它）
+        const r = normText(field, msg.value, { noLeadDigit: field === "name" });
         if (!r.ok) {
-          log(`❌${r.msg}`);
+          reject(`${r.msg}`);
           return;
         }
         db.updateProductField(id, field, r.value);
@@ -575,7 +584,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       } else if (field === "grade") {
         const grade = normGrade(msg.value);
         if (!grade.ok) {
-          log(`❌${grade.msg}`);
+          reject(`${grade.msg}`);
           return;
         }
         if (grade.value === 0) {
@@ -596,7 +605,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       } else if (field === "cost_price") {
         const cost = normMoney("cost_price", msg.value);
         if (!cost.ok) {
-          log(`❌${cost.msg}`);
+          reject(`${cost.msg}`);
           return;
         }
         db.updateProductField(id, "cost_price", cost.value);
@@ -609,7 +618,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       } else if (field === "sale_price") {
         const sale = normMoney("sale_price", msg.value);
         if (!sale.ok) {
-          log(`❌${sale.msg}`);
+          reject(`${sale.msg}`);
           return;
         }
         if (sale.value > 0) {
@@ -640,12 +649,12 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       const sid = Number(msg.id);
       const product = db.getProductById(sid);
       if (!product) {
-        log("❌商品不存在");
+        reject("商品不存在");
         return;
       }
       const qty = normInt("stockTotal", msg.qty);
       if (!qty.ok) {
-        log(`❌${qty.msg}`);
+        reject(qty.msg);
         return;
       }
       const snap = h.snapshot();
