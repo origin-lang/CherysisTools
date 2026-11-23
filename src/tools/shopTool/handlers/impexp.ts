@@ -9,12 +9,31 @@ import { net } from "../salesModel.js";
 import { fileStamp } from "../pricing.js";
 import { PRODUCT_FIELD_ORDER } from "../productFields.js";
 import { firstImageFile } from "../images.js";
+import { DEFAULT_PARAMS, WmParams, normParams, applyWatermark, MODE_LABELS } from "../../watermarkTool/engine.js";
+
+/**
+ * 表格水印的放大倍数（2026-11-22 老板定）：Excel 里图片只画 88px 宽，面板那套水印
+ * 缩下去不到 1.5px 高、连影子都看不见；放大 3 倍后双击放大看图刚好能读出「AOTD轻奢」。
+ * 想整体调大/调小就改这一个数。
+ */
+const WM_TABLE_SCALE = 3;
+/** 和水印小工具共用同一个配置键（改一边等于两边都改，这是有意的） */
+const PREFS_KEY = "wmTool.params";
+
+/**
+ * 图片格子的显示边长（px，2026-11-22 老板：88 太糊，试 176）。
+ * 只决定「Excel 里画多大」：嵌进去的还是原分辨率，行高/列宽跟着一起放大。
+ * 88=一屏十几行；132=行高105pt；176=行高138pt，一屏六七行。
+ */
+const IMG_BOX = 176;
 
 // 读取原图嵌入 Excel：jpg/jpeg/png/gif 直接用原文件（不缩小），其它格式转 png 兜底
 //
 // ⚠️ 这是**商品清单导出**那条路的口径（原图直嵌）。进货单「导出 Excel」**故意不用它**：
 //    老板的货是手机拍的（原图 1~3MB/张），原图直嵌 5 款就 7MB、40 款 50MB+，微信发不出去 ——
 //    那边自己缩到 320px/jpeg（见 handlers/purchase.ts 里那段注释）。两条路的体积差别是有意的。
+// 注意：本函数只负责「读字节」，**不管 EXIF 方向**（jpg/png/gif 原样返回）。
+//    摆正是调用方（exportProducts）按 orientation 决定的：有方向标记才重编码，没有就原样直嵌。
 async function readImageForExcel(
   fp: string,
 ): Promise<{ buffer: Buffer; extension: "jpeg" | "png" | "gif" }> {
@@ -41,6 +60,19 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
   const ctx = h.ctx;
 
   return {
+    /**
+     * 导出对话框里那行「水印摘要」：只读，值直接取「图片水印」小工具保存的那套，
+     * 导出这边不放第二份参数（2026-11-22 定案：一份设置，两处入口）。
+     */
+    wmInfo() {
+      const p = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
+      post({
+        type: "wmInfo",
+        summary: `${p.text || "仅图标"} · ${MODE_LABELS[p.mode] || p.mode} · ${p.opacity}%`,
+        scale: WM_TABLE_SCALE,
+      });
+    },
+
     async exportProducts(msg) {
       const dir = await ctx.selectFolder("选择导出目录");
       if (!dir) {
@@ -115,6 +147,17 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
           Array.isArray(msg.fields) &&
           (msg.fields as string[]).includes("_image")
         );
+        // 1:1 居中裁剪（2026-11-22 老板要的选项）：勾了之后图片一律**按原分辨率**居中裁成
+        // 正方形（只裁不缩，别拿 88px 缩小版糊弄 —— 老板第一版被否了）；
+        // 不勾照旧按原比例塞进 88px 盒子（老口径，别动）
+        const square = !!msg.square;
+        // 加水印（2026-11-22）：勾了就吃「图片水印」小工具里保存的那套设置（同一份 prefs，
+        // 不在导出这边另做一套参数）。只影响嵌进表格的这份图，**原图文件不动**。
+        // 顺序固定：摆正 → 1:1 裁剪 → 加水印（先裁后加，否则水印会被裁掉半边）。
+        const wmOn = !!msg.watermark;
+        const wmParams: WmParams | null = wmOn
+          ? normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS)
+          : null;
         const outFile = path.join(dir, `商品清单_${fileStamp()}.xlsx`);
         if (withImages) {
           const imageDir = h.imageDir();
@@ -133,10 +176,12 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             cell.alignment = { horizontal: "center", vertical: "middle" };
           });
           displayCols.forEach((_, i) => {
-            ws.getColumn(i + 1).width = i === imgColIdx ? 16 : 13;
+            ws.getColumn(i + 1).width =
+              i === imgColIdx ? Math.ceil((IMG_BOX + 12) / 7) : 13; // Excel 列宽单位≈7px
           });
           let embedded = 0;
           let failed = 0;
+          let wmDone = 0;
           for (let i = 0; i < list.length; i++) {
             const p = list[i];
             const rowIndex = i + 2;
@@ -154,18 +199,75 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             }
             try {
               const { buffer, extension } = await readImageForExcel(fp);
+              let buf: Buffer = buffer;
+              let ext: "jpeg" | "png" | "gif" = extension;
+              let dw = IMG_BOX;
+              let dh = IMG_BOX;
+              // ⚠️ Excel 不认 EXIF 方向：手机竖拍的原图直接塞进 xlsx 会**躺着显示**。
+              //    2026-11-22 老板实测：不勾 1:1 时图歪、勾了反而正 —— 因为裁剪那条路了有
+              //    rotate()，而"原图直嵌"这条老路一直是裸的（这里原来只读尺寸、从不摆正）。
+              //    所以统一先读一次方向：要转的（orientation ≥ 2）才重编码，
+              //    本来就没方向标记的照旧原样直嵌（零重编码、零损失）。
               const meta = await sharp(buffer).metadata();
-              const sw = meta.width || 88;
-              const sh = meta.height || 88;
-              const box = 88;
-              let dw = box;
-              let dh = box;
-              if (sw >= sh) {
-                dh = Math.max(1, Math.round((sh / sw) * box));
+              // 5~8 = 旋转 90°/270°，摆正后宽高互换；2~4 是镜像，同样需要摆正
+              const turned = !!meta.orientation && meta.orientation >= 5;
+              const needOrient = !!meta.orientation && meta.orientation >= 2;
+              const w = turned ? meta.height || 0 : meta.width || 0;
+              const h = turned ? meta.width || 0 : meta.height || 0;
+              if (square) {
+                // 1:1 居中裁剪（老板口径 2026-11-22：**只裁不缩，保持原分辨率**）：
+                // 边长取短边，多出来的长边两边各切掉一半 —— 就是「裁一刀」的效果，不重采样。
+                // 先按 EXIF 摆正再裁（rotate() 无参 = auto-orient；竖直手机照不摆正会按横的裁偏）。
+                // 已经正方形且方向正常的不动它，原图直嵌（免得白白重编码掉一次画质）。
+                const side = Math.min(w, h);
+                if (!side) {
+                  throw new Error("读不到图片尺寸");
+                }
+                if (w !== h || needOrient) {
+                  buf = await sharp(buffer)
+                    .rotate()
+                    .extract({
+                      left: Math.floor((w - side) / 2),
+                      top: Math.floor((h - side) / 2),
+                      width: side,
+                      height: side,
+                    })
+                    // quality 95：重编码基本看不出损失（老板嫌糊，别压狠了）
+                    .jpeg({ quality: 95 })
+                    .toBuffer();
+                  ext = "jpeg";
+                }
               } else {
-                dw = Math.max(1, Math.round((sw / sh) * box));
+                const box = IMG_BOX;
+                if (w && h) {
+                  // 尺寸按**摆正后**的宽高算，否则竖图会被算成横的格子比例
+                  if (w >= h) {
+                    dh = Math.max(1, Math.round((h / w) * box));
+                  } else {
+                    dw = Math.max(1, Math.round((w / h) * box));
+                  }
+                }
+                if (needOrient) {
+                  // 只摆正、不缩放（仍是原分辨率），q90 出来体积与原图基本相当
+                  buf = await sharp(buffer)
+                    .rotate()
+                    .jpeg({ quality: 90 })
+                    .toBuffer();
+                  ext = "jpeg";
+                }
               }
-              const imgId = wb.addImage({ buffer: buffer as any, extension });
+              // 加水印：作用在「已经摆正 / 已经裁过」的这份字节上（见上方 wmParams 注释）。
+              // applyWatermark 自己会再读一次 EXIF 方向，所以这里传原图字节也安全。
+              if (wmParams) {
+                const wm = await applyWatermark(buf, wmParams, "follow", `.${ext}`, {
+                  sizeScale: WM_TABLE_SCALE,
+                  jpegQuality: 92, // ≈原图体积；q95/4:4:4 会让每张胖 30%（40 款就多几十 MB）
+                });
+                buf = wm.buf;
+                ext = wm.ext === "png" ? "png" : "jpeg";
+                wmDone++;
+              }
+              const imgId = wb.addImage({ buffer: buf as any, extension: ext });
               ws.addImage(imgId, {
                 tl: { col: imgColIdx, row: rowIndex - 1 },
                 ext: { width: dw, height: dh },
@@ -184,6 +286,13 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             log(`‼导出未嵌入任何图片：图片目录「${imageDir}」下找不到匹配商品文件夹的第一张图`);
           } else if (failed > 0) {
             log(`⚠${list.length} 行中有 ${failed} 行图片读取失败已留空，成功嵌入 ${embedded} 行`);
+          }
+          if (wmParams) {
+            log(
+              wmDone > 0
+                ? `✅已给 ${wmDone} 张图打上水印（${wmParams.text || "仅图标"} · ${wmParams.mode} · ${WM_TABLE_SCALE}×，参数来自「图片水印」小工具）`
+                : "‼勾了加水印，但没有一张图处理成功",
+            );
           }
           const raw = (await wb.xlsx.writeBuffer()) as unknown as Uint8Array;
           await fs.promises.writeFile(outFile, raw);

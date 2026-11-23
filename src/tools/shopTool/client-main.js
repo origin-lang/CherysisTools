@@ -1271,6 +1271,15 @@ function onMessage(msg) {
       onStarOverviewCancelled();
       break;
     }
+    case "wmInfo": {
+      // 导出对话框的「水印摘要」：值来自图片水印小工具保存的那份设置（后端只读）
+      const hint = document.getElementById("eoWmHint");
+      if (hint) {
+        hint.textContent = `${msg.summary} · ${msg.scale}×`;
+        hint.title = "来自「图片水印」小工具，点右边「调整」去改";
+      }
+      break;
+    }
     case "exportDone": {
       endExport();
       const kind = String(msg.kind || "");

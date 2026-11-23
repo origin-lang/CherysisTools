@@ -4454,9 +4454,21 @@ function exportGroupHtml(checked, withImageChip) {
       return `<label class="io-chip" title="编号固定第 1 列"><input type="checkbox" data-io-e="code" checked disabled />编号</label>`;
     }
     if (key === "_image") {
-      return withImageChip
-        ? `<label class="io-chip" title="图片列：插在状态列前；状态与采购链接都取消时在末列"><input type="checkbox" data-io-e="_image" ${checked.has("_image") ? "checked" : ""} />图片</label>`
-        : "";
+      if (!withImageChip) {
+        return "";
+      }
+      // 「1:1 裁剪」跟着图片列走：图片没勾时置灰（没图就没有裁剪这回事）
+      // 2026-11-22 老板：有时候要 1:1 的图例 → 勾上后所有图按**原分辨率**居中裁成正方形（只裁不缩）
+      const imgOn = checked.has("_image");
+      return (
+        `<label class="io-chip" title="图片列：插在状态列前；状态与采购链接都取消时在末列"><input type="checkbox" data-io-e="_image" ${imgOn ? "checked" : ""} />图片</label>` +
+        `<label class="io-chip" title="勾上后图片按原分辨率居中裁成正方形（只裁不缩，画质不变）；不勾按原比例塞进格子"><input type="checkbox" id="eoSquare" ${imgOn ? "" : "disabled"} />1:1 裁剪</label>` +
+        // 加水印（2026-11-22）：参数只有一份，在「图片水印」小工具里调；这里只决定用不用。
+        // 表格里图只显示 88px 宽，所以导出时固定放大 3 倍（见 impexp.ts WM_TABLE_SCALE）
+        `<label class="io-chip" title="把「图片水印」小工具里那套设置打到图上（只影响导出的表，原图文件不动）"><input type="checkbox" id="eoWm" ${imgOn ? "" : "disabled"} />加水印</label>` +
+        `<span id="eoWmHint" class="muted" style="font-size:12px;margin-left:6px"></span>` +
+        `<span id="eoWmTune" title="去「图片水印」小工具里调整文案/图标/大小" style="color:var(--vscode-textLink-foreground);cursor:pointer;font-size:12px;margin-left:6px">调整</span>`
+      );
     }
     const f = PRODUCT_FIELDS.find((x) => x.key === key);
     return `<label class="io-chip" title=""><input type="checkbox" data-io-e="${key}" ${checked.has(key) ? "checked" : ""} />${f ? f.label : key}</label>`;
@@ -4571,7 +4583,13 @@ function openExportProducts() {
     if (imgOn && !imgInserted) {
       cols.push("图片");
     }
-    $("eoColDesc").textContent = `导出列（顺序固定）＝编号、${cols.join("、")}`;
+    // 勾了 1:1 裁剪 / 加水印就在列说明里点出来，避免导完才发现图和上次不一样
+    const sqOn = !!(imgOn && $("eoSquare") && $("eoSquare").checked);
+    const wmOn = !!(imgOn && $("eoWm") && $("eoWm").checked);
+    $("eoColDesc").textContent =
+      `导出列（顺序固定）＝编号、${cols.join("、")}` +
+      (sqOn ? "（图片按原分辨率居中裁成 1:1，不缩放）" : "") +
+      (wmOn ? "（图片已加水印，原图不动）" : "");
   };
   const parseEoCodes = (raw) => {
     const valid = [];
@@ -4604,12 +4622,41 @@ function openExportProducts() {
   $("eoCodes").oninput = () => renderEo();
   setScope(defaultScope);
   renderEoCols();
+  // 「1:1 裁剪」「加水印」都跟着图片列走：图片没勾就置灰并清掉勾（没图就没这些事）
+  const syncEoSquare = () => {
+    const imgOn = checked.has("_image");
+    ["eoSquare", "eoWm"].forEach((id) => {
+      const el = $(id);
+      if (!el) {
+        return;
+      }
+      el.disabled = !imgOn;
+      if (!imgOn) {
+        el.checked = false;
+      }
+    });
+  };
+  syncEoSquare();
+  ["eoSquare", "eoWm"].forEach((id) => {
+    if ($(id)) {
+      $(id).onchange = () => renderEoCols();
+    }
+  });
+  // 水印摘要：值来自「图片水印」小工具保存的那份设置（后端读同一份 prefs）
+  post({ type: "wmInfo" });
+  if ($("eoWmTune")) {
+    $("eoWmTune").onclick = () => {
+      closeModal();
+      post({ type: "switchTool", toolName: "watermarkTool" });
+    };
+  }
   mask.querySelectorAll("[data-io-e]").forEach((cb) => {
     cb.onchange = () => {
       if (cb.disabled || cb.dataset.ioE === "code") {
         return;
       }
       cb.checked ? checked.add(cb.dataset.ioE) : checked.delete(cb.dataset.ioE);
+      syncEoSquare();
       renderEoCols();
     };
   });
@@ -4668,6 +4715,10 @@ function openExportProducts() {
       filtered: codes.length < state.products.length ? 1 : 0,
       fields,
       withImages: checked.has("_image") ? 1 : 0,
+      square:
+        checked.has("_image") && $("eoSquare") && $("eoSquare").checked ? 1 : 0,
+      watermark:
+        checked.has("_image") && $("eoWm") && $("eoWm").checked ? 1 : 0,
     });
   };
 }

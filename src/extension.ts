@@ -4,6 +4,7 @@ import * as path from "path";
 import { toolRegistry, resolveStorageDir } from "./core/toolRegistry.js";
 import { toolTreeProvider } from "./webview/toolTree.js";
 import { imageBatchTool } from "./tools/imageBatchTool/index.js";
+import { watermarkTool } from "./tools/watermarkTool/index.js";
 import { nineGridTool } from "./tools/nineGridTool/index.js";
 import { excelAnalyzeTool } from "./tools/excelAnalyzeTool/index.js";
 import { procurementTool } from "./tools/procurementTool/index.js";
@@ -236,6 +237,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   toolRegistry.register(imageBatchTool);
   toolRegistry.register(nineGridTool);
+  toolRegistry.register(watermarkTool);
   toolRegistry.register(excelAnalyzeTool);
   toolRegistry.register(procurementTool);
   toolRegistry.register(shopTool);

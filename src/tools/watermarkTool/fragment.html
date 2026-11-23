@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      body {
+        margin: 0;
+        padding: 12px 16px 24px;
+        font-family: var(--vscode-font-family);
+        color: var(--vscode-foreground);
+        font-size: 13px;
+      }
+      .module-title {
+        font-size: 16px;
+        font-weight: 600;
+        margin: 0 0 12px;
+      }
+      .wm-src-row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .wm-src-row input {
+        flex: 1;
+        min-width: 0;
+      }
+      input,
+      select {
+        background: var(--vscode-input-background);
+        color: var(--vscode-input-foreground);
+        border: 1px solid var(--vscode-input-border, transparent);
+        border-radius: 3px;
+        padding: 4px 6px;
+        font-size: 12px;
+        font-family: inherit;
+      }
+      input[readonly] {
+        opacity: 0.85;
+      }
+      button {
+        border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+        background: var(--vscode-button-secondaryBackground);
+        color: var(--vscode-button-secondaryForeground);
+        border-radius: 3px;
+        padding: 4px 12px;
+        cursor: pointer;
+        font-size: 12px;
+        font-family: inherit;
+        white-space: nowrap;
+      }
+      button:hover {
+        background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground));
+      }
+      .wm-params {
+        border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+        border-radius: 6px;
+        padding: 10px 12px;
+        display: grid;
+        grid-template-columns: 96px 1fr;
+        gap: 8px 10px;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .form-label {
+        font-size: 12px;
+        opacity: 0.85;
+      }
+      .wm-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .wm-slider-row input[type="range"] {
+        flex: 1;
+        min-width: 0;
+        padding: 0;
+        border: none;
+        background: transparent;
+        accent-color: var(--vscode-focusBorder);
+      }
+      .wm-slider-val {
+        min-width: 34px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        opacity: 0.8;
+        font-size: 12px;
+      }
+      .wm-modes {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .wm-modes label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .wm-preview-wrap {
+        border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+        border-radius: 6px;
+        min-height: 260px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px;
+        margin-bottom: 12px;
+        background: var(--vscode-editor-background);
+        position: relative;
+      }
+      .wm-nav {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 34px;
+        height: 54px;
+        padding: 0;
+        font-size: 22px;
+        line-height: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        background: rgba(120, 120, 120, 0.18);
+        border: none;
+        opacity: 0.7;
+      }
+      .wm-nav:hover {
+        opacity: 1;
+      }
+      .wm-nav:disabled {
+        opacity: 0.25;
+        cursor: default;
+      }
+      .wm-nav-l {
+        left: 6px;
+      }
+      .wm-nav-r {
+        right: 6px;
+      }
+      /* 自带 display 的元素加 [hidden] 必须显式补 display:none（项目血教训） */
+      .wm-nav[hidden] {
+        display: none;
+      }
+      #wmPreviewImg {
+        max-width: 100%;
+        max-height: 52vh;
+        object-fit: contain;
+        transition: opacity 0.15s;
+      }
+      #wmPreviewImg.busy {
+        opacity: 0.55;
+      }
+      #wmPreviewStatus {
+        font-size: 11px;
+        opacity: 0.7;
+      }
+      .wm-run-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+      .wm-run {
+        background: var(--vscode-button-background);
+        color: var(--vscode-button-foreground);
+        border: none;
+        padding: 6px 18px;
+        font-size: 13px;
+      }
+      .wm-run:hover {
+        background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+      }
+      .wm-run:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .wm-hint {
+        font-size: 11px;
+        opacity: 0.65;
+        margin: 0;
+      }
+      .wm-color-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      input[type="color"] {
+        width: 42px;
+        height: 24px;
+        padding: 1px 2px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 class="module-title">🖼️图片水印</h1>
+
+    <div class="wm-src-row">
+      <input id="wm_src" readonly placeholder="选择图片文件夹，或多选图片" />
+      <button id="wmPickFolderBtn">选文件夹</button>
+      <button id="wmPickFilesBtn">选图片…</button>
+      <button data-action="openTargetFolder" data-target-id="wm_src">打开目录</button>
+    </div>
+
+    <div class="wm-params">
+      <label class="form-label">水印文字</label>
+      <input id="wm_text" type="text" value="AOTD轻奢" placeholder="留空 = 只画图标" />
+
+      <label class="form-label">水印方式</label>
+      <div class="wm-modes">
+        <label><input type="radio" name="wm_mode" value="tile" checked />平铺斜纹</label>
+        <label><input type="radio" name="wm_mode" value="row" />中间一行</label>
+        <label><input type="radio" name="wm_mode" value="top" />上方居中</label>
+        <label><input type="radio" name="wm_mode" value="corner" />右下角</label>
+        <label><input type="radio" name="wm_mode" value="center" />居中大字</label>
+      </div>
+
+      <label class="form-label">图标</label>
+      <select id="wm_icon">
+        <option value="diamond">钻石</option>
+        <option value="star">星标</option>
+        <option value="crown">皇冠</option>
+        <option value="heart">爱心</option>
+        <option value="bow">蝴蝶结</option>
+        <option value="moon">月亮</option>
+        <option value="note">音符</option>
+      </select>
+
+      <label class="form-label">文字字号</label>
+      <div class="wm-slider-row">
+        <input id="wm_fontPx" type="range" min="8" max="72" value="18" />
+        <span class="wm-slider-val" data-val-for="wm_fontPx">18</span>
+      </div>
+
+      <label class="form-label">图标大小</label>
+      <div class="wm-slider-row">
+        <input id="wm_starR" type="range" min="4" max="32" value="10" />
+        <span class="wm-slider-val" data-val-for="wm_starR">10</span>
+      </div>
+
+      <label class="form-label">单元大小</label>
+      <div class="wm-slider-row">
+        <input id="wm_unit" type="range" min="60" max="400" value="120" />
+        <span class="wm-slider-val" data-val-for="wm_unit">120</span>
+      </div>
+
+      <label class="form-label">平铺间距</label>
+      <div class="wm-slider-row">
+        <input id="wm_spacing" type="range" min="100" max="600" value="240" />
+        <span class="wm-slider-val" data-val-for="wm_spacing">240</span>
+      </div>
+
+      <label class="form-label">旋转角度</label>
+      <div class="wm-slider-row">
+        <input id="wm_angle" type="range" min="0" max="90" value="30" />
+        <span class="wm-slider-val" data-val-for="wm_angle">30</span>
+      </div>
+
+      <label class="form-label">不透明度</label>
+      <div class="wm-slider-row">
+        <input id="wm_opacity" type="range" min="1" max="100" value="45" />
+        <span class="wm-slider-val" data-val-for="wm_opacity">45</span>
+      </div>
+
+      <label class="form-label">文字颜色</label>
+      <div class="wm-color-wrap">
+        <input id="wm_color" type="color" value="#282828" />
+        <span style="font-size: 11px; opacity: 0.7">深色字配浅底图；浅底发白可换白色试试</span>
+      </div>
+
+      <label class="form-label">输出格式</label>
+      <select id="wm_outFmt">
+        <option value="follow">跟随源文件（推荐）</option>
+        <option value="jpeg">JPG 高质量</option>
+        <option value="png">PNG 无损</option>
+      </select>
+
+      <label class="form-label">输出目录</label>
+      <div class="wm-src-row" style="margin-bottom: 0">
+        <input id="wm_outDir" readonly placeholder="默认：源文件夹（整批=建「水印_时间戳」子夹；挑图=直接放，加_水印后缀）" />
+        <button id="wmPickOutBtn">选输出目录</button>
+        <button id="wmResetOutBtn">默认</button>
+      </div>
+    </div>
+
+    <div class="wm-preview-wrap">
+      <button id="wmPrevBtn" class="wm-nav wm-nav-l" hidden title="上一张（← 方向键）">‹</button>
+      <img id="wmPreviewImg" alt="预览" />
+      <button id="wmNextBtn" class="wm-nav wm-nav-r" hidden title="下一张（→ 方向键）">›</button>
+      <div id="wmPreviewStatus">选好图片后自动出预览；参数一动就重渲</div>
+    </div>
+
+    <div class="wm-run-row">
+      <button id="wmRunBtn" class="wm-run">批量生成并保存</button>
+      <button id="wmOpenOutBtn" disabled title="生成完成后可用">📂打开输出目录</button>
+    </div>
+    <p class="wm-hint">水印大小会按图宽自适应（参数以 1200px 宽的参考图为准，大图整体放大、小图整体缩小，批量出的水印视觉一致）。输出规则：选文件夹（整批）→ 目标下新建「水印_时间戳」子夹；选图片（挑图）→ 直接放进目标目录、文件名加 _水印 后缀。目标默认源位置，配置了「输出目录」就用它；点「批量生成并保存」还会再确认一次，可临时换目录。原图不动</p>
+  </body>
+</html>
