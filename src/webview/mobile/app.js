@@ -5052,10 +5052,25 @@
   /** 消息类型 → [回调]：功能文件订阅自己的回包（在 handlePost 开头被喂到） */
   var msgHooks = {};
 
+  /** 宽屏（≥820px）下走「右侧抽屉」的屏：列表留在左边、面板从右滑出。
+      ⚠️ 加屏只改这张表；style.css 的 @media(min-width:820px) 里那份同名单要跟着加，
+         否则 JS 当成抽屉、CSS 还按整屏画（左边会留一片空白）。
+      详情/新建/设置/直播/进货（含进货详情）/工具（含对账）—— 2026-11-23 老板：
+      「手机版大小刚刚好，网页版被拉长」，直播先改，进货和工具「同理」。 */
+  var DRAWER_SCREENS = {
+    "screen-detail": 1,
+    "screen-new": 1,
+    "screen-settings": 1,
+    "screen-live": 1,
+    "screen-purchase": 1,
+    "screen-purchase-detail": 1,
+    "screen-tools": 1,
+    "screen-retcheck": 1,
+  };
   function show(id) {
-    // 宽屏看详情/新建时列表**不关**：面板从右边滑出来，左边那份列表还在
+    // 宽屏看详情/新建/设置/直播时列表**不关**：面板从右边滑出来，左边那份列表还在
     // （挑下一件、边看边建都不用退出去）
-    var keepList = (id === "screen-detail" || id === "screen-new" || id === "screen-settings") && isWide();
+    var keepList = !!DRAWER_SCREENS[id] && isWide();
     // 筛选抽屉和它们抢同一块地方，不并存
     if (keepList && state.panelOpen) {
       setFilterOpen(false);
@@ -5097,9 +5112,13 @@
     }
     var mq = window.matchMedia("(min-width: 820px)");
     var onChange = function () {
-      // 哪个面板开着就按新宽度重排哪一个
-      if (document.body.classList.contains("drawer") || state.detail) {
-        show($("screen-new").classList.contains("show") ? "screen-new" : "screen-detail");
+      // 哪个抽屉屏开着就按新宽度重排哪一个（不写死 id：加一屏不用回这儿改）
+      var openId = null;
+      for (var sid in DRAWER_SCREENS) {
+        if ($(sid) && $(sid).classList.contains("show")) { openId = sid; break; }
+      }
+      if (openId || document.body.classList.contains("drawer") || state.detail) {
+        show(openId || "screen-detail");
       }
       // 筛选：宽→窄要退回"内联展开"，窄→宽要变成右侧抽屉
       if (state.panelOpen) {

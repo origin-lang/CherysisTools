@@ -2249,7 +2249,12 @@ img.ncp-thumb[hidden] {
   }
   #screen-detail,
   #screen-new,
-  #screen-settings {
+  #screen-settings,
+  #screen-live,
+  #screen-purchase,
+  #screen-purchase-detail,
+  #screen-tools,
+  #screen-retcheck {
     position: fixed;
     top: 0;
     right: 0;
@@ -2979,4 +2984,44 @@ img.ncp-thumb[hidden] {
 .nrow-area > .cf-x {
   align-self: flex-start;
   margin-top: 1px;
+}
+
+/* ---------- 宽屏：直播排品也走右侧抽屉（2026-11-23） ----------
+   老板：「网页版打开显得太大了被拉长」；「可以跟设置一样…和商品页并排」。
+   直播间在手机上整屏最好用，电脑上整屏就是三列方格被拉成大方块、浮条横铺整屏；
+   所以跟详情/新建/设置共用 --drawer 那套（见上面 2230 行那段），这里只补直播自己的浮条：
+   抽屉模式下底部 tab 栏只铺到抽屉左边（body.drawer #tabbar 缩了），
+   浮条不能再按 --tabbar 让高度，改成贴抽屉底；left/right 也得收进抽屉宽。 */
+@media (min-width: 820px) {
+  #screen-live .lv-addbar,
+  #screen-live .lo-addbar {
+    left: auto;
+    right: 0;
+    width: var(--drawer);
+    bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  #screen-live .lo-sug {
+    left: auto;
+    right: 0;
+    width: var(--drawer);
+    bottom: calc(6px + env(safe-area-inset-bottom) + 61px);
+  }
+  /* 排品生成设置那张上滑面板：抽屉里只铺抽屉宽，别横跨整个浏览器 */
+  #screen-live .lv-sheetbg {
+    left: auto;
+    width: var(--drawer);
+  }
+}
+
+/* 备注 2026-11-23：抽屉屏多了以后（直播/进货/工具都进来了），底部弹层也得收。
+   .sheetbg / .lv-sheetbg 里挂的都是面板类弹层（改字段、快速记数、进货单、⋯ 菜单），
+   它们 inset:0、.sheet 又是 width:100%，会从屏幕最左铺到最右 —— 但抽屉只有 440px。
+   body.drawer 成立时右边那块就是当前屏，所以直接对齐 --drawer 宽。
+   ⚠️ 只收面板类；看大图（.p-shotview/.viewer）、对账取景（.scan-mask）保持全屏，那是设计如此。 */
+@media (min-width: 820px) {
+  body.drawer .sheetbg,
+  body.drawer .lv-sheetbg {
+    left: auto;
+    width: var(--drawer);
+  }
 }
