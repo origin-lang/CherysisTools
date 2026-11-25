@@ -2944,7 +2944,7 @@
    * 翻页条。2026-10-12 第 2 批收成三控件（原来六个：`«` / `‹ 上一页` / 跳页下拉 / 条数 /
    * `下一页 ›` / `»` —— 300px 一排挤六个太密，见 docs/手机版-界面重构示意.html）：
    *
-   *   ‹ 上一页 · [1/7 页 ▾] · 下一页 ›
+   *   [1/7 页 ▾]（底栏正中）+ 两侧悬浮圆钮 .pgfab（‹ ›，2026-11-25 老板改定：乙=偏下拇指热区）
    *
    * 中间那颗就是原来的跳页下拉（#pageJump）：只是**外观做成胶囊、选项文字写成「N/M 页」**。
    * 这样"收起时看到的那行字"和"点开后的页列表"是同一份东西，**不用另做浮层**，
@@ -2952,19 +2952,26 @@
    * 代价：`«` / `»`（第一页 / 最后一页）撤了 —— 跳页还在（收进中间那颗），只是"一键到末页"要多点一下。
    * 条数（第 X–Y 条 · 共 N 条）不写在这儿了：内容区顶上小 tab 那一行的右边已经有
    * 「筛出来的 / 一共多少条」，同一件事写两遍反而像两个数。
-   * ≤1 页：整条 hidden（只有一页还摆"上一页/下一页"是干扰）。
+   * ≤1 页：整条 hidden，两颗悬浮圆钮也 hidden（只有一页还摆"上一页/下一页"是干扰）。
    *
    * ⚠️ `total` 只用来写悬停提示（手机上没悬停，主要是桌面端鼠标停上去能看到总数）。
    */
   function renderPager(total, pages) {
     var one = pages <= 1;
     var pager = $("pager");
-    if (pager) {
-      pager.hidden = one;
-    }
     var prev = $("pagePrev");
     var next = $("pageNext");
     var jump = $("pageJump");
+    if (pager) {
+      pager.hidden = one;
+    }
+    // ≤1 页：两颗悬浮圆钮跟分页条一起藏（一颗都不显示）
+    if (prev) {
+      prev.hidden = one;
+    }
+    if (next) {
+      next.hidden = one;
+    }
     prev.disabled = one || state.page <= 0;
     next.disabled = one || state.page >= pages - 1;
     jump.disabled = one;

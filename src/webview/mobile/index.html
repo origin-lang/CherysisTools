@@ -148,22 +148,32 @@
       </div>
       <main id="content" class="content"></main>
       <!-- 翻页条：内容区正下方、底部 tab 栏之上，**画册/列表共用同一条**（两边都渲染进 #content）。
-           2026-10-12 第 2 批：六个控件收成三个（见 docs/手机版-界面重构示意.html）。
-           原来是 `« / ‹ 上一页 / 跳页下拉 / 第X–Y条·共N条·第P/Q页 / 下一页 › / »` ——
-           300px 一排挤六个太密。现在：
-             ‹ 上一页 · [1/7 页 ▾] · 下一页 ›
-           中间那颗就是原来的跳页下拉（#pageJump），只是**外观做成胶囊、选项文字写成「N/M 页」**：
-           这样"收起时看到的那行字"和"点开后的页列表"是同一份东西，也省掉一个自定义浮层。
-           条数不再写在这儿 —— 内容区顶上那一排小 tab 的右边已经有「筛出来的 / 一共多少条」，
-           同一件事写两遍反而让人以为是两个数。
-           ≤1 页时整条 hidden（renderPager 里控）：只有一页还摆"上一页/下一页"纯属干扰。
-           ⚠️ `hidden` 必须配一条 `.pager[hidden]{display:none}` —— `.pager` 自己是 display:flex，
-           光靠 [hidden] 的默认样式盖不住。 -->
+           2026-11-25 老板定稿（甲）：上一页/下一页搬去两侧悬浮圆钮（.pgfab，见下面那两颗），
+           底栏只留中间那颗跳页胶囊 —— 它就是原来的跳页下拉（#pageJump），
+           外观做成胶囊、选项文字写成「N/M 页」：收起时看到的那行字和点开后的页列表是同一份东西。
+           ≤1 页时整条 hidden + 两颗圆钮也 hidden（renderPager 里控）。
+           ⚠️ `hidden` 必须配显式 display:none —— .pager 是 flex、.pgfab 也是 flex，
+           光靠 [hidden] 的默认样式盖不住（分页条当年就栽在这）。 -->
       <div id="pager" class="pager" hidden>
-        <button id="pagePrev" class="mini pg" type="button">‹ 上一页</button>
         <select id="pageJump" class="pj" title="跳到第几页"></select>
-        <button id="pageNext" class="mini pg" type="button">下一页 ›</button>
       </div>
+      <!-- 悬浮翻页钮：两侧竖直居中的半透明绿圆钮。翻页是浏览时的高频动作，
+           底栏两头够不着 —— 圆钮就挂在拇指边上。宽屏（≥820）也在：抽屉打开时
+           #screen-list 自己让位变窄，圆钮跟着贴在列表两侧，不会钻进抽屉底下。
+           ⚠️ 必须放在 #content 外面：表格视图的 --zoom 缩放会把它一起缩小，那样没法按。
+           id 沿用 pagePrev/pageNext：app.js 里现成的 onclick / renderPager 的 disabled 逻辑不用动。 -->
+      <button id="pagePrev" class="pgfab" type="button" title="上一页" aria-label="上一页">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+      <button id="pageNext" class="pgfab" type="button" title="下一页" aria-label="下一页">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 6l6 6-6 6" />
+        </svg>
+      </button>
     </section>
 
     <!-- ② 商品详情（覆盖整屏，手机上就是"进入这个商品"） -->

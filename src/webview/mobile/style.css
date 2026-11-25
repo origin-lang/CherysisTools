@@ -1424,12 +1424,12 @@ input.inline.wide {
 }
 
 /* 分页条：固定在列表下方，不跟着内容滚。
-   2026-10-12 收成三控件（‹ 上一页 · [1/7 页] · 下一页 ›），所以用 space-between 把两头撑开；
-   中间那颗是下拉（.pj），宽度自己撑。 */
+   2026-11-25 收成一颗：上一页/下一页搬去两侧悬浮圆钮（.pgfab，见下面那段），
+   底栏只留中间那颗跳页胶囊（.pj），居中摆。 */
 .pager {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: var(--gap);
   padding: 10px var(--pad);
   background: var(--card);
@@ -1469,6 +1469,55 @@ input.inline.wide {
   background-position: right 9px center;
   background-size: 9px 6px;
   text-align: center;
+}
+
+/* 悬浮翻页钮（乙，2026-11-25 老板改定）：两侧偏下的半透明绿圆钮（拇指热区）。
+   翻页是浏览时的高频动作，底栏两头够不着 —— 圆钮就挂在拇指边上。
+   ⚠️ 挂在 #screen-list 上（不能进 #content：表格的 --zoom 会把它一起缩放）。
+   宽屏抽屉打开时 #screen-list 自己让位（width 变窄），圆钮跟着贴在列表两侧，
+   不会钻到抽屉底下；手机上进详情是整屏切换，圆钮自然看不见。
+   首页/末页那半边 disabled（淡淡的），≤1 页整颗藏掉。 */
+#screen-list {
+  position: relative;
+}
+.pgfab {
+  position: absolute;
+  /* 偏下（乙）：贴在分页条上方 —— 竖直居中（甲）试过，老板改成拇指热区。
+     72px = 分页条高（约 56px）+ 一指缝；宽屏同款，抽屉打开时跟着列表让位。 */
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 72px);
+  width: 42px;
+  height: 42px;
+  min-height: 0; /* 全局 button{min-height:var(--tap)} 会把它顶成大按钮 */
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(35, 168, 132, 0.8);
+  color: #fff;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+.pgfab svg {
+  width: 22px;
+  height: 22px;
+}
+.pgfab:active {
+  background: var(--brand);
+}
+.pgfab:disabled {
+  opacity: 0.22;
+}
+#pagePrev.pgfab {
+  left: 8px;
+}
+#pageNext.pgfab {
+  right: 8px;
+}
+/* ⚠️ .pgfab 自己是 display:flex —— [hidden] 必须显式补 display:none（.pager/.grid 栽过两回） */
+.pgfab[hidden] {
+  display: none;
 }
 
 /* 详情页的浮动底条「上一个 / 位置 / 下一个」：内容区怎么滚它都盖在最上面。

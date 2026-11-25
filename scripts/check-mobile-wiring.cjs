@@ -617,8 +617,8 @@ if (!renderFilterFn || !refreshGroupsFn) {
   }
 }
 
-// ---------- ⑦ 翻页条：六个控件收成三个（2026-10-12 第 2 批） ----------
-// 收成 `‹ 上一页 · [1/7 页 ▾] · 下一页 ›`，中间那颗就是跳页下拉（#pageJump）做成胶囊。
+// ---------- ⑦ 翻页条：底栏只剩跳页胶囊，‹ › 是两侧悬浮圆钮（2026-11-25 甲） ----------
+// 2026-10-12 六个控件收成三个；2026-11-25 再收一档：上一页/下一页搬去两侧悬浮圆钮（.pgfab）。
 // 这里钉住四件"不报错但界面坏"的事：
 //   ① 旧的三件不许回来（#pageFirst / #pageLast / #pageInfo）—— 回来就是第四五个控件；
 //   ② `.pager` 是 display:flex，浏览器给 [hidden] 的那条 display:none **盖不住它** →
@@ -652,6 +652,36 @@ if (!renderFilterFn || !refreshGroupsFn) {
   if (!html.includes('class="pj"')) {
     fails.push('index.html 的跳页下拉少了 class="pj"：中间那颗胶囊的样式没了着落');
   }
+  // 2026-11-25 甲：上一页/下一页 = 两侧悬浮圆钮，底栏只有跳页胶囊；文字按钮不许回来。
+  if (!html.includes('id="pagePrev" class="pgfab"') || !html.includes('id="pageNext" class="pgfab"')) {
+    fails.push(
+      "index.html 里 pagePrev/pageNext 没挂 .pgfab：上一页/下一页必须悬浮在 #screen-list 两侧"
+        + "（底栏只剩跳页胶囊）",
+    );
+  }
+  if (html.includes("‹ 上一页</button>") || html.includes("下一页 ›</button>")) {
+    fails.push("底栏的文字翻页按钮又回来了：上一页/下一页现在是两侧 .pgfab 圆钮");
+  }
+  if (!/#screen-list\s*\{[^}]*position:\s*relative/.test(css)) {
+    fails.push(
+      "style.css 里 #screen-list 没有 position:relative：.pgfab 的 absolute 会锚到 body，位置整个跑偏",
+    );
+  }
+  if (!/\.pgfab\s*\{[^}]*min-height:\s*0/.test(css)) {
+    fails.push(
+      "style.css 里 .pgfab 没有 min-height:0：全局 button{min-height:var(--tap)} 会把它顶成大按钮",
+    );
+  }
+  if (!/\.pgfab\[hidden\]\s*\{[^}]*display:\s*none/.test(css)) {
+    fails.push(
+      "style.css 里缺 .pgfab[hidden]{display:none}：.pgfab 自己是 display:flex，≤1 页时藏不掉",
+    );
+  }
+  if (!/\.pager\s*\{[^}]*justify-content:\s*center/.test(css)) {
+    fails.push(
+      "style.css 里 .pager 不是居中（justify-content:center）：底栏只剩一颗跳页胶囊，居左会歪",
+    );
+  }
   const rpFn = fnBody("renderPager");
   if (!rpFn) {
     fails.push("找不到 renderPager()：这条闸门就失效了，请同步更新 check-mobile-wiring.cjs");
@@ -662,6 +692,13 @@ if (!renderFilterFn || !refreshGroupsFn) {
       fails.push(
         "renderPager 里应写成 `pager.hidden = one;`（one = 页数 ≤1）："
           + "否则 ≤1 页时那条分页条收不起来",
+      );
+    }
+    // ≤1 页时两颗悬浮圆钮也要藏：只藏分页条的话，圆钮还孤零零挂着
+    if (!/prev\.hidden\s*=\s*one\b/.test(rpFn) || !/next\.hidden\s*=\s*one\b/.test(rpFn)) {
+      fails.push(
+        "renderPager 里应写 `prev.hidden = one;` / `next.hidden = one;`："
+          + "≤1 页时两颗悬浮圆钮跟分页条一起藏",
       );
     }
     // ⚠️ 这条**必须锚在 `opts +=` 那一行**：文件下面 jump.title 里也有一模一样的
