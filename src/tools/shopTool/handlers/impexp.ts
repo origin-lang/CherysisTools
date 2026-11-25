@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { buildStoreZip } from "./zipStore.js";
 import * as path from "path";
 import * as XLSX from "xlsx";
 import { Workbook } from "exceljs";
@@ -582,6 +583,125 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         post({ type: "exportDone", kind: "wmImages", count: done, path: dir });
       } catch (err: any) {
         log(`❌导出水印图片失败：${err.message}`);
+      }
+    },
+
+    /**
+     * 批量导出水印图片 → 打成一个 zip（手机网页端用，2026-11-24）。
+     *
+     * 电脑端的 exportWmImages 要弹「选文件夹」，手机网页没有这个能力 ——
+     * 这里**不落盘**：每张打完水印攒进内存，store 模式打包（JPEG 已压缩，不再压），
+     * base64 随本次回包带回手机一次下载。单张 0.2~0.3s，几十张要几秒。
+     * ⚠️ 攒多了内存和回包都很大：总字节 >80MB 直接拒（提示少勾几款分批）。
+     */
+    async watermarkImagesZip(msg) {
+      const codes = Array.isArray(msg.codes) ? (msg.codes as unknown[]).map(String).filter(Boolean) : [];
+      if (!codes.length) {
+        post({ type: "toast", text: "先勾选商品再导出水印" });
+        return;
+      }
+      try {
+        const imageDir = h.imageDir();
+        if (!imageDir) {
+          log("‼未设置图片目录，导不出图");
+          post({ type: "toast", text: "没设置图片目录，导不出水印图", bad: true });
+          return;
+        }
+        const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
+        const entries: { name: string; data: Buffer }[] = [];
+        let total = 0;
+        for (const code of codes) {
+          const folder = path.join(imageDir, code);
+          const files = listImageFiles(folder);
+          if (!files.length) {
+            log(`‼${code} 没有图片，跳过`);
+            continue;
+          }
+          let idx = 0;
+          for (const f of files) {
+            idx++;
+            const buf = await fs.promises.readFile(path.join(folder, f));
+            const r = await applyWatermark(buf, wmParams, "follow", path.extname(f), {
+              sizeScale: WM_TABLE_SCALE,
+              jpegQuality: 92,
+            });
+            // 命名同电脑端导出：第 1 张 = 编号_水印.jpg，之后 编号_水印2.jpg…
+            entries.push({
+              name: idx === 1 ? `${code}_水印.${r.ext}` : `${code}_水印${idx}.${r.ext}`,
+              data: r.buf,
+            });
+            total += r.buf.length;
+            if (entries.length % 10 === 0) {
+              log(`⏳水印已处理 ${entries.length} 张…`);
+            }
+          }
+        }
+        if (!entries.length) {
+          post({ type: "toast", text: "勾选的商品里一张图都没有", bad: true });
+          return;
+        }
+        if (total > 80 * 1024 * 1024) {
+          post({ type: "toast", text: `图片总共 ${Math.round(total / 1048576)}MB，太大了 —— 少勾几款分两次导`, bad: true });
+          return;
+        }
+        const zip = buildStoreZip(entries);
+        post({
+          type: "wmZip",
+          b64: zip.toString("base64"),
+          name: `水印图片_${codes.length}款.zip`,
+          count: entries.length,
+        });
+        log(`✅水印包已生成：${entries.length} 张 / ${codes.length} 款 / ${Math.round(zip.length / 1048576)}MB`);
+      } catch (err: any) {
+        log(`❌生成水印包失败：${err.message}`);
+        post({ type: "toast", text: "生成水印包失败", bad: true });
+      }
+    },
+    /**
+     * 单张原图加水印（手机端详情页长按封面「保存水印」，2026-11-23 老板要的）。
+     *
+     * 只收编号 + 文件名（文件名不传/对不上 = 夹里第一张，跟封面同口径）；
+     * 水印参数读 wmTool.params（跟水印工具、导出表格同一份），1× 所见即所得。
+     * 不落盘：内存里出结果，base64 随本次 /api/invoke 回包带回手机（单张 0.2~0.3s，
+     * 不用挂 SSE）；文件名 = 编号_水印.jpg，手机那边直接当下载名用。
+     */
+    async watermarkImage(msg) {
+      const code = String(msg.code ?? "").trim();
+      if (!code) {
+        post({ type: "toast", text: "没拿到商品编号，保存不了水印", bad: true });
+        return;
+      }
+      try {
+        const imageDir = h.imageDir();
+        if (!imageDir) {
+          log("‼未设置图片目录，生成不了水印图");
+          post({ type: "toast", text: "没设置图片目录，生成不了水印图", bad: true });
+          return;
+        }
+        const folder = path.join(imageDir, code);
+        // 只认夹里真实存在的文件名（顺带把路径穿越挡在外面：不是清单里的名字一律回第一张）
+        const want = String(msg.name ?? "").trim();
+        const names = listImageFiles(folder);
+        const use = want && names.indexOf(want) >= 0 ? want : names[0];
+        if (!use) {
+          post({ type: "toast", text: "这个商品还没有图片", bad: true });
+          return;
+        }
+        const fp = path.join(folder, use);
+        const buf = await fs.promises.readFile(fp);
+        const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
+        const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp), {
+          sizeScale: WM_TABLE_SCALE,
+        });
+        post({
+          type: "wmImage",
+          b64: r.buf.toString("base64"),
+          name: `${code}_水印.${r.ext}`,
+          src: use,
+        });
+      } catch (err: any) {
+        log(`❌生成水印图失败：${err.message}`);
+        post({ type: "toast", text: "生成水印图失败", bad: true });
       }
     },
 

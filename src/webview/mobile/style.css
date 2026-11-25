@@ -1627,7 +1627,198 @@ input.bad {
    不写这条的话部分浏览器会把横滑也当滚动尝试，翻图时好时坏。 */
 #dCover {
   touch-action: pan-y;
+  /* 长按我们自己接管（弹三行菜单）：关掉 iOS 的「存储图像」气泡和长按选字，
+     不然系统菜单会跟我们那张 sheet 叠在一起（见 app.js 的 openImgSheet）。 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
+/* ---------- 详情封面长按菜单（2026-11-23） ----------
+   三行动作铺满整宽、每行 48px、字 15px：手机上拇指扫一行就点中；
+   「删除」用红字浅底（入口），不跟实心红的确认按钮抢；「取消」是透明的一行。
+   遮罩与上滑复用 .sheetbg/.sheet，这里只补行样式。 */
+/* ---------- 宽屏批量操作：勾选列 + 底部批量栏（2026-11-24） ----------
+   只在电脑浏览器宽屏（≥820px，跟抽屉同一断点）出现：手机屏窄，第一列塞不下，
+   而老板主要在电脑上用手机版网页。选中行整行淡绿（跟电脑端 tr.sel 同款）。 */
+.tbl .selcol {
+  display: none;
+  width: 40px;
+  text-align: center;
+  cursor: pointer;
+}
+.tbl .selbox {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+.tbl .selbox.on {
+  border-color: var(--brand);
+  background: var(--brand);
+  /* ✓ 用 flex 居中，别用绝对定位拍坐标：字号/行高一变就裁掉半截 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tbl .selbox.on::after {
+  content: "✓";
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+tr.sel > td {
+  background: rgba(35, 168, 132, 0.10);
+}
+/* 画册卡：左上角勾选圈（同样宽屏才显示） */
+.card {
+  position: relative;
+}
+.card .selring {
+  display: none;
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1.5px solid var(--muted);
+  z-index: 2;
+  box-sizing: border-box;
+}
+.card .selring.on {
+  border-color: var(--brand);
+  background: var(--brand);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card .selring.on::after {
+  content: "✓";
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+/* 右键菜单浮层：跟着鼠标走（left/top 由 JS 填），贴边自动往里收 */
+.ctxmenu {
+  position: fixed;
+  z-index: 90;
+  min-width: 186px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.ctxmenu[hidden] {
+  display: none;
+}
+.ctxi {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  text-align: left;
+  font-size: 13px;
+  white-space: nowrap; /* 一条一项，长项不许折成两行（折了看着就乱） */
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.ctxi:hover {
+  background: var(--soft);
+}
+.ctxi.dis {
+  color: var(--muted);
+  cursor: default;
+}
+.ctxsep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+/* 「批量操作 ›」那条：文字靠左、箭头贴右（绝对定位，别用 float——按钮里 float 会被吃掉） */
+.ctxi.has-sub {
+  position: relative;
+  padding-right: 22px;
+}
+.ctxi.has-sub::after {
+  content: "›";
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  color: var(--muted);
+}
+/* 子菜单：比父菜单宽一点（"批量复制完整名称" 一行放得下） */
+.ctxsub {
+  min-width: 196px;
+}
+/* 宽屏双击就地编辑：输入框铺满这一格，品牌绿描边一眼看出在改哪格 */
+td .inline-ed {
+  width: 100%;
+  height: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  font-size: 16px; /* ≥16px：iOS/移动浏览器聚焦不放大；宽屏也统一这一档 */
+  text-align: inherit;
+  color: var(--fg);
+  background: var(--card);
+  border: 1.5px solid var(--brand);
+  border-radius: 6px;
+  outline: none;
+  box-sizing: border-box;
+}
+@media (min-width: 820px) {
+  .tbl .selcol {
+    display: table-cell;
+  }
+  .card .selring {
+    display: block;
+  }
+}
+
+#dImgSheet .sheet {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+.dimg-title {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  word-break: break-all;
+}
+.dimg-act {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-bottom: 8px;
+  padding: 0 12px;
+  font-size: 15px;
+  color: var(--fg);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.dimg-act.wm {
+  color: var(--brand);
+  border-color: rgba(35, 168, 132, 0.35);
+  background: rgba(35, 168, 132, 0.08);
+}
+.dimg-act.bad {
+  margin-bottom: 0;
+  color: var(--danger);
+  border-color: rgba(214, 69, 69, 0.35);
+  background: rgba(214, 69, 69, 0.06);
+}
+
 /* ===== 新建页：普通/套装**页内开关已整个撤掉**（2026-10-26 晚）。
    类型改成点「＋」时先弹一次选择（#newKindSheet，样式复用 .sheetbg/.sheet + .p-opt），
    进页即锁死，页里只有一条 .nk-note 说明在建什么、要换请返回重选。

@@ -37,6 +37,9 @@
 
   var state = {
     products: [],
+    // 宽屏批量操作勾的 id 集（2026-11-24）：键 = 商品 id，值 1。只在本页内存里，不落库 ——
+    // 跟电脑端 selectedProducts 同一思路；手机窄屏没有勾选列，也用不到。
+    selIds: {},
     rules: [],
     alert: 0,
     view: "gallery",
@@ -73,7 +76,19 @@
     setOpenCode: "",
     newKind: 0, // 新建页当前选的是普通商品(0)还是套装(1)
   };
-  var PAGE_SIZE = 50;
+  // 每页显示多少款（2026-11-25 老板：默认 50，另给 100/200；500/800 当天就撤了，太吃渲染）。
+  // 存在本机（跟画册大小同一套：换设备各是各的），改完回第 1 页 —— 页数变了，原来那页未必还有意义。
+  // ⚠️ 之前本机存过 500/800 的（试过一次），下面的 indexOf 会判非法 → 回落 50，不用单独做迁移。
+  var PAGE_SIZES = [50, 100, 200];
+  var PAGE_SIZE_KEY = "cherysis_page_size";
+  var pageSize = (function () {
+    try {
+      var v = Number(localStorage.getItem("cherysis_page_size"));
+      return PAGE_SIZES.indexOf(v) >= 0 ? v : 50;
+    } catch (e) {
+      return 50;
+    }
+  })();
   // ---------- 显示大小（只放大表格） ----------
   // 浏览器自带的双指缩放是**整页**缩放：顶栏、筛选、分页条会跟着一起缩小，那不是要的效果。
   // 所以表格里自己接管双指手势，缩放写成一个 CSS 变量 `--zoom`，只挂在 #content 上 ——
@@ -131,6 +146,21 @@
     } catch (e) {
       /* 同上 */
     }
+  }
+  /** 每页多少款（本机设置）：改完回第 1 页 + 重画列表；非法值直接忽略 */
+  function setPageSize(n) {
+    n = num(n);
+    if (PAGE_SIZES.indexOf(n) < 0) {
+      return;
+    }
+    pageSize = n;
+    try {
+      localStorage.setItem(PAGE_SIZE_KEY, String(n));
+    } catch (e) {
+      /* 隐私模式下写不了就算了，本次照样生效 */
+    }
+    state.page = 0;
+    renderList();
   }
   // 捏合算出来的是连续值：吸附到最近档位，跨档才变，否则手指一抖就重排一次
   function snapZoom(z) {
@@ -1337,14 +1367,14 @@
     var all = filtered();
     var cq = codeQuery();
     // 一次只渲一页：手机上 DOM 一多就明显卡，画册尤其（每张一张图）
-    var pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+    var pages = Math.max(1, Math.ceil(all.length / pageSize));
     if (state.page >= pages) {
       state.page = pages - 1;
     }
     if (state.page < 0) {
       state.page = 0;
     }
-    var list = all.slice(state.page * PAGE_SIZE, state.page * PAGE_SIZE + PAGE_SIZE);
+    var list = all.slice(state.page * pageSize, state.page * pageSize + pageSize);
     $("count").textContent = all.length + " / " + state.products.length;
     renderActive(); // 条件 pill 条：每次筛选变化都重画，列表页上永远看得见「现在筛了什么」
     renderPager(all.length, pages);
@@ -1373,9 +1403,14 @@
               '<div class="card' +
               (off ? " off" : "") +
               (isSet ? " is-set" : "") +
+              (state.selIds[p.id] ? " sel" : "") +
               '" data-id="' +
               p.id +
               '" data-open="1">' +
+              // 宽屏才显示的勾选圈：点它=勾/取消，不会顺手把详情打开（点击分发先看 data-sel）
+              '<span class="selring' +
+              (state.selIds[p.id] ? " on" : "") +
+              '" data-sel="1" title="勾选"></span>' +
               '<img class="thumb" loading="lazy" src="' +
               imgUrl(p.code, "", "thumb") +
               '" alt="" onerror="this.outerHTML=\'<div class=&quot;ph&quot;>暂无图片</div>\'" />' +
@@ -1416,7 +1451,7 @@
       $("content").innerHTML =
         warn +
         '<div class="tblwrap"><table class="tbl"><thead><tr>' +
-        '<th>编号</th><th>名称</th><th class="pic">图片</th><th>进价</th><th>售价</th><th>等级</th><th>库存</th><th>状态</th>' +
+        '<th class="selcol selcol-h" data-selall="1" title="全选/全不选（当前列表）">✓</th><th>编号</th><th>名称</th><th class="pic">图片</th><th>进价</th><th>售价</th><th>等级</th><th>库存</th><th>状态</th>' +
         "</tr></thead><tbody>" +
         list
           .map(rowHtml)
@@ -1487,9 +1522,15 @@
     return (
       '<tr data-id="' +
       p.id +
+      '" class="' +
+      (off ? "off " : "") +
+      (state.selIds[p.id] ? "sel" : "") +
       '"' +
-      (off ? ' class="off"' : "") +
       ">" +
+      // 宽屏勾选列（2026-11-24）：整格当点击区（跟电脑端同款），CSS 在 <820px 把这列藏掉
+      '<td class="selc selcol" data-sel="1"><i class="selbox' +
+      (state.selIds[p.id] ? " on" : "") +
+      '"></i></td>' +
       '<td class="open" data-open="1" title="' + esc(p.code) + '">' +
       esc(p.code) +
       (isSet ? '<span class="badge set">套</span>' : "") +
@@ -1716,71 +1757,79 @@
   }
 
   /** submit=false 就是放弃这次改动；值没变则什么都不发（避免误点一下也写库） */
+  /** sheet 那条提交：读输入框的值，剩下的交给 submitFieldEdit（宽屏就地编辑走同一个） */
   function commitEdit(submit) {
     var ed = editing;
     if (!ed) {
       return;
     }
     editing = null;
-    var p = findProduct(ed.id);
+    var input = $("fsInput"); // sheet 里的输入框（等级是下拉）
+    var raw = input ? String(input.value || "").trim() : "";
+    closeFieldSheet(); // 值已经读出来了，先把 sheet 收掉（里面那个输入框马上要被清空）
+    submitFieldEdit(ed.id, ed.field, ed.txt, ed.orig, raw, submit);
+  }
+
+  /**
+   * 提交一个字段（底部 sheet 与宽屏「双击就地编辑」共用这一条）。
+   * 只吃裸值、不碰 DOM —— 两条路的校验/乐观更新/回滚口径因此不会跑偏。
+   */
+  function submitFieldEdit(id, field, isTxt, orig, raw, submit) {
+    var p = findProduct(id);
     if (!p) {
-      closeFieldSheet();
       renderList(); // 编辑期间这条被别人删了：没有可还原的行，整表重画
       return;
     }
-    var input = $("fsInput"); // sheet 里的输入框（等级是下拉）
-    var raw = input ? String(input.value || "").trim() : "";
     var v;
     var changed;
-    if (ed.txt) {
+    if (isTxt) {
       // 文本列（名称）：按字符串比较。留空当作「没改」—— 空名称在列表里就是一行没有名字，
       // 找不回来，宁可退回原值
       // 空格：名称/品类/系列一律**去掉**（导入按空白分列，有空格会整行列位错开）——
       // 与详情页 commitDetailField、wireNoSpaceInput 三处同一口径，也与电脑版 noSpace 同一份清单。
-      var norm0 = normalizeNoSpaceText(ed.field, raw);
+      var norm0 = normalizeNoSpaceText(field, raw);
       if (norm0.changed) {
         pushLog("✂️" + norm0.msg);
         toast("已去掉 " + (raw.length - norm0.value.length) + " 个空格", false);
         raw = norm0.value;
       }
       v = raw;
-      changed = submit && raw !== "" && v !== String(ed.orig);
+      changed = submit && raw !== "" && v !== String(orig);
       if (submit && raw === "") {
         pushLog("⚠️名称不能是空的，没改");
       }
     } else {
       v = Number(raw);
-      changed = submit && raw !== "" && Number.isFinite(v) && v !== num(ed.orig);
+      changed = submit && raw !== "" && Number.isFinite(v) && v !== num(orig);
       if (submit && raw !== "" && !Number.isFinite(v)) {
         pushLog("⚠️「" + raw + "」不是一个数字，没改");
       }
     }
-    closeFieldSheet(); // 值已经读出来了，先把 sheet 收掉（里面那个输入框马上要被清空）
     if (!changed) {
       // 「没改」也要说一声：等级那种下拉最容易撞上（格子上写着"自定义"、下拉里也选着"自定义"，
       // 再点一次它真的就是没改）—— 一声不响地关掉，人只会以为"这东西坏了/动不了"
-      if (submit && !ed.txt) {
-        pushLog("ℹ️" + (FIELD_LABEL[ed.field] || ed.field) + "没变，没有提交");
+      if (submit && !isTxt) {
+        pushLog("ℹ️" + (FIELD_LABEL[field] || field) + "没变，没有提交");
       }
-      refreshRow(ed.id);
+      refreshRow(id);
       return;
     }
-    var isStock = ed.field === "stock";
+    var isStock = field === "stock";
     // 回滚要用的「原值」：文本列（名称等）必须留**字符串**——num() 对非数字文本会落到 ||0，
     // 回滚写回去名称就变成 0（2026-11-23 老板实测：改数字开头名称被拒后格子上显示 0）
     var before = isStock
       ? num(p.stockTotal)
-      : ed.txt
-        ? String(p[ed.field] === undefined || p[ed.field] === null ? "" : p[ed.field])
-        : num(p[ed.field]);
+      : isTxt
+        ? String(p[field] === undefined || p[field] === null ? "" : p[field])
+        : num(p[field]);
     var beforeManual = num(p.price_manual); // 等级那一格的回滚要连 price_manual 一起还原
     // 乐观更新：先让格子显示新值，请求失败再回滚（列表里改一个数还要等网络会显得很卡）
-    applyLocal(p, ed.field, v);
-    refreshRow(ed.id);
+    applyLocal(p, field, v);
+    refreshRow(id);
     // 刻意不 reload：改的就是这一个字段，本地值已经是权威值；整表重绘会让列表闪一下、
     // 滚动位置也可能丢 —— 就地改的意义就是「不跳、不闪」。失败时回滚（下面 catch）
     var msg = isStock ? "setStockQty" : "updateProductField";
-    var payload = isStock ? { id: p.id, qty: v } : { id: p.id, field: ed.field, value: v };
+    var payload = isStock ? { id: p.id, qty: v } : { id: p.id, field: field, value: v };
     invoke(msg, payload)
       .then(function (j) {
         // 业务层的失败（handler 里 log 一句 ❌ 就 return 了）走的是 ok:false —— 请求本身是 200，
@@ -1791,20 +1840,86 @@
         }
         // 改进价 / 改等级：后端会把售价按规则重算（product.ts），本地只改了一个字段，
         // 不回读的话这一行会显示旧的售价，看着像没改成功
-        if (ed.field === "cost_price" || ed.field === "grade") {
+        if (field === "cost_price" || field === "grade") {
           return invoke("loadAll");
         }
       })
       .catch(function (err) {
-        applyLocal(p, ed.field, before);
-        if (ed.field === "grade") {
+        applyLocal(p, field, before);
+        if (field === "grade") {
           p.price_manual = beforeManual;
         }
         refreshRow(p.id);
         var why = err && err.message ? err.message : "网络或服务端出错";
-        pushLog("❌改" + (FIELD_LABEL[ed.field] || ed.field) + "失败：" + why);
+        pushLog("❌改" + (FIELD_LABEL[field] || field) + "失败：" + why);
         toast("没改成：" + why, true);
       });
+  }
+
+  /**
+   * 宽屏双击就地编辑（2026-11-25 老板：宽屏双击直接改表格，手机不变）。
+   * 等级不在这儿：它要下拉选（sheet 那套），状态是点一下切；其余四个字段原地出输入框，
+   * 回车/失焦提交、Esc 取消，提交走 submitFieldEdit 与 sheet 完全同一条。
+   */
+  var inlineEd = null; // { id, field, input }
+  function startInlineEdit(row, cell, p) {
+    if (!p || inlineEd) {
+      return;
+    }
+    var field = cell.dataset.ed;
+    if (!field || field === "status" || field === "grade") {
+      return;
+    }
+    if (field === "cost_price" && costHidden()) {
+      toast("进价已隐藏，先到设置里打开", true);
+      return;
+    }
+    var isTxt = !!TEXT_FIELDS[field];
+    var cur = isTxt ? String(p[field] || "") : String(field === "stock" ? num(p.stockTotal) : num(p[field]));
+    var orig = isTxt ? String(p[field] || "") : field === "stock" ? num(p.stockTotal) : num(p[field]);
+    var inp = document.createElement("input");
+    inp.className = "inline-ed";
+    inp.type = isTxt ? "text" : "number";
+    inp.inputMode = isTxt ? "text" : "numeric";
+    inp.value = cur;
+    cell.textContent = "";
+    cell.appendChild(inp);
+    inp.focus();
+    if (inp.select) {
+      inp.select();
+    }
+    inlineEd = { id: p.id, field: field, input: inp };
+    var done = false;
+    var finish = function (submit) {
+      if (done) {
+        return;
+      }
+      done = true;
+      var raw = String(inp.value || "").trim();
+      inlineEd = null;
+      submitFieldEdit(p.id, field, isTxt, orig, raw, submit);
+    };
+    inp.addEventListener("keydown", function (e) {
+      // 回车=提交、Esc=放弃；别让按键冒到列表那层（那边有快捷键/关弹层的判断）
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+      e.stopPropagation();
+    });
+    inp.addEventListener("blur", function () {
+      finish(true);
+    });
+    // 输入框里的点击/双击别冒出去（否则会被当成再点一下格子）
+    inp.addEventListener("click", function (e) {
+      e.stopPropagation();
+    });
+    inp.addEventListener("dblclick", function (e) {
+      e.stopPropagation();
+    });
   }
 
   /** 上下架：没有输入框，点一下就切。改完同样走乐观更新 + 失败回滚 */
@@ -2740,6 +2855,16 @@
   function renderPageConfig() {
     $("galleryZoomRow").innerHTML = zoomTierButtons("gallery", galleryZoom);
     $("tableZoomRow").innerHTML = zoomTierButtons("table", zoom);
+    // 每页多少款（2026-11-25）：五档，当前档实心绿
+    var pzRow = $("pageSizeRow");
+    if (pzRow) {
+      pzRow.innerHTML = PAGE_SIZES.map(function (n) {
+        return (
+          '<button type="button" class="zoomtier' + (n === pageSize ? " on" : "") +
+          '" data-pagesize="' + n + '">' + n + "</button>"
+        );
+      }).join("");
+    }
     // 进价隐藏开关（2026-11-23）：本机开关，点了立即生效并重画列表
     var btn = $("costHideBtn");
     if (btn) {
@@ -3396,7 +3521,7 @@
       return;
     }
     // 翻过页边界时把列表页也带过去：从详情返回时，列表停在他正在看的位置
-    var want = Math.floor(idx / PAGE_SIZE);
+    var want = Math.floor(idx / pageSize);
     if (want !== state.page) {
       state.page = want;
       renderList();
@@ -3933,28 +4058,569 @@
         toast("已删除 " + name);
         $("viewer").classList.remove("show");
         viewerImg = null;
-        if (v.show) {
-          // 买家秀不进封面/缩略图条：只刷尾卡张数（和下次打开的序列），别动卖家图那套
-          if (state.detail && state.detail.code === v.code) {
-            loadShowImages(v.code);
+        afterImageDeleted(v.code, name, v.show);
+        return;
+      })
+      .catch(function () {
+        pushLog("❌删除失败（可能被别的机器占用）");
+        toast("删除失败（可能被别的机器占用）", true);
+      });
+  }
+
+  /**
+   * 删图成功后的统一收尾（灯箱删 / 详情页长按删都走这一条）。
+   * 分开写的原因：「删完刷新哪儿」这套规则只该有一处，两边各抄一份迟早跑偏。
+   */
+  function afterImageDeleted(code, name, isShow) {
+    if (isShow) {
+      // 买家秀不进封面/缩略图条：只刷尾卡张数（和下次打开的序列），别动卖家图那套
+      if (state.detail && state.detail.code === code) {
+        loadShowImages(code);
+      }
+      return;
+    }
+    state.imgStatsLoaded = false; // 图数变了，下次用「有无图片」筛选时重新统计
+    // 自己刚改的图 → 换这个商品的号（只换它一个，不影响别的商品），这一屏立刻看到真相
+    bumpImg(code);
+    if (state.detail && state.detail.code === code) {
+      loadImages(code);
+      renderList();
+      // 抢先占位一张（loadImages 是异步的，等它回来封面会空一下），但只能用 mid：
+      // 先用 full 占位等于为了几十毫秒的空白白下一张 7.9MB 原图，随即被 setCoverImg 顶掉。
+      // 占位与正路同尺寸，切换时不跳变；等清单到手 setCoverImg 会换成带文件名的那张。
+      // ⚠️ onerror 自删：**删掉的要是最后一张**，这个不带 name 的 URL 会 404，
+      //    不留碎图占位符 —— 随后 loadImages 会把封面换成空态。
+      $("dCover").innerHTML = '<img src="' + imgUrl(code, "", "mid") + '" alt="" onerror="this.remove()" />';
+    }
+    invoke("loadAll");
+  }
+
+  /**
+   * 详情页封面的长按菜单（2026-11-23 老板：「之前只能点开图才能删，我想在信息页长按就弹
+   * 保存这张 / 删除这张 / 保存水印」）。
+   * 为什么接管长按：iOS 系统菜单给不了这三件事；代价是系统「存储图像」没了，
+   * 所以「保存」自己走下载（跟进货单导 Excel 同一条 Blob 路）。
+   */
+  function openImgSheet() {
+    var d = state.detail;
+    if (!d || !d.cur) {
+      return;
+    }
+    var names = d.imgs || [];
+    var i = names.indexOf(d.cur);
+    var t = $("dImgTitle");
+    if (t) {
+      t.textContent =
+        d.code + " · " + d.cur +
+        (names.length > 1 ? " · 第 " + (i >= 0 ? i + 1 : 1) + " / " + names.length + " 张" : "");
+    }
+    $("dImgSheet").classList.add("show");
+  }
+  function closeImgSheet() {
+    $("dImgSheet").classList.remove("show");
+  }
+
+  /** Blob → 手机下载（同进货单 purchase.js 的 triggerDownload：a[download] + 10s 回收） */
+  function saveBlobAs(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name || "image.jpg";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 10000);
+  }
+  /** base64 → Blob 下载（水印图的回包是 b64：二进制不能当字符串塞） */
+  function saveB64As(b64, name, mime) {
+    var bin = atob(String(b64 || ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    saveBlobAs(new Blob([bytes], { type: mime || "image/jpeg" }), name);
+  }
+
+  /** 长按菜单第 1、2 行：kind="raw" 原图 / kind="wm" 后端加水印那张 */
+  function saveCoverImage(kind) {
+    var d = state.detail;
+    if (!d || !d.cur) {
+      return;
+    }
+    var code = d.code;
+    var name = d.cur;
+    if (kind === "raw") {
+      toast("准备下载…");
+      fetch(imgUrl(code, name, "full"))
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.blob();
+        })
+        .then(function (b) {
+          saveBlobAs(b, name);
+          toast("已保存 " + name);
+        })
+        .catch(function () {
+          toast("保存失败，稍后再试", true);
+        });
+      return;
+    }
+    toast("生成水印中…");
+    invoke("watermarkImage", { code: code, name: name })
+      .then(function (j) {
+        var m = null;
+        var ps = (j && j.posts) || [];
+        for (var i = 0; i < ps.length; i++) {
+          if (ps[i] && ps[i].type === "wmImage") {
+            m = ps[i];
+            break;
+          }
+        }
+        if (!m || !m.b64) {
+          // 后端已经发过红 toast 就不用再盖一层
+          if (!j.__opFailed) {
+            toast("生成水印失败，稍后再试", true);
           }
           return;
         }
-        state.imgStatsLoaded = false; // 图数变了，下次用「有无图片」筛选时重新统计
-        // 自己刚改的图 → 换这个商品的号（只换它一个，不影响别的商品），这一屏立刻看到真相
-        bumpImg(v.code);
-        if (state.detail && state.detail.code === v.code) {
-          loadImages(v.code);
-          renderList();
-          // 抢先占位一张（loadImages 是异步的，等它回来封面会空一下），但只能用 mid：
-          // 先用 full 占位等于为了几十毫秒的空白白下一张 7.9MB 原图，随即被 setCoverImg 顶掉。
-          // 占位与正路同尺寸，切换时不跳变；等清单到手 setCoverImg 会换成带文件名的那张。
-          // ⚠️ onerror 自删：**删掉的要是最后一张**，这个不带 name 的 URL 会 404，
-          //    不留碎图占位符 —— 随后 loadImages 会把封面换成空态。
-          $("dCover").innerHTML =
-            '<img src="' + imgUrl(v.code, "", "mid") + '" alt="" onerror="this.remove()" />';
+        saveB64As(m.b64, m.name || code + "_水印.jpg", "image/jpeg");
+        toast("已保存 " + (m.name || code + "_水印.jpg"));
+      })
+      .catch(function () {
+        toast("生成水印失败，稍后再试", true);
+      });
+  }
+
+  // ---------- 宽屏批量操作（2026-11-24）----------
+  // 勾选列只在电脑浏览器宽屏（≥820px，跟抽屉同一断点）出现；状态只在本页内存。
+  /** 勾了几个 */
+  function selCount() {
+    var n = 0;
+    for (var k in state.selIds) {
+      if (state.selIds[k]) {
+        n++;
+      }
+    }
+    return n;
+  }
+  /** 勾中的编号，按当前筛选结果的顺序（复制/导出都按这个顺序走） */
+  function selCodes() {
+    var out = [];
+    var seen = {};
+    var all = filtered();
+    for (var i = 0; i < all.length; i++) {
+      if (state.selIds[all[i].id] && !seen[all[i].id]) {
+        out.push(all[i].code);
+        seen[all[i].id] = 1;
+      }
+    }
+    return out;
+  }
+  /** 勾选行/卡的原地同步：不整块重画（重画会把横滑位置、焦点都冲掉） */
+  function syncSelRow(id) {
+    var content = $("content");
+    var tr = content.querySelector('tr[data-id="' + id + '"]');
+    if (tr) {
+      tr.classList.toggle("sel", !!state.selIds[id]);
+      var box = tr.querySelector(".selbox");
+      if (box) box.classList.toggle("on", !!state.selIds[id]);
+    }
+    var card = content.querySelector('.card[data-id="' + id + '"]');
+    if (card) {
+      card.classList.toggle("sel", !!state.selIds[id]);
+      var ring = card.querySelector(".selring");
+      if (ring) ring.classList.toggle("on", !!state.selIds[id]);
+    }
+  }
+  function toggleSel(id) {
+    if (state.selIds[id]) {
+      delete state.selIds[id];
+    } else {
+      state.selIds[id] = 1;
+    }
+    syncSelRow(id);
+  }
+  /** 本页所有行/卡的 id（表格是 tr，画册是 .card，都带 data-id） */
+  function pageIds() {
+    var rows = $("content").querySelectorAll("[data-id]");
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      out.push(num(rows[i].dataset.id));
+    }
+    return out;
+  }
+  /** 本页全勾 / 全不勾（只动这一页，见下面 toggleSelAll 的注释） */
+  function setPageSel(on) {
+    var ids = pageIds();
+    for (var i = 0; i < ids.length; i++) {
+      if (on) {
+        state.selIds[ids[i]] = 1;
+      } else {
+        delete state.selIds[ids[i]];
+      }
+    }
+    renderList();
+    return ids.length;
+  }
+  /** 表头那格：全选/全不选**当前页**（不是整个筛选结果 —— 见下面注释） */
+  function toggleSelAll() {
+    // **只勾当前页**（2026-11-25 老板：「为啥全选就是真的全选而不是仅改页全选」）：
+    // 筛选后可能几百款，全勾上再导出会去处理根本不在眼前的东西；已勾满本页 = 取消本页。
+    var ids = pageIds();
+    var every = ids.length > 0;
+    for (var i = 0; i < ids.length; i++) {
+      if (!state.selIds[ids[i]]) {
+        every = false;
+        break;
+      }
+    }
+    var n = setPageSel(!every);
+    toast(every ? "已取消本页勾选" : "已勾选本页 " + n + " 款");
+  }
+  function clearSelAll() {
+    state.selIds = {};
+    renderList();
+  }
+  // ---------- 宽屏右键菜单（2026-11-25）----------
+  // 网页没有「原生自定义右键菜单」这回事：拦掉浏览器菜单、自己画一个浮层（项目里套装行同款）。
+  // 只在宽屏 + 鼠标有效，手机没有右键事件、完全不受影响。
+  // 勾了 2 款以上才多一条「批量操作 ›」子菜单（老板：勾了多个才有批量）。
+  // 底部那条批量栏已经撤了（老板：有右键菜单就不用右下角那排按钮）。
+  var ctxTarget = 0; // 右键点中的商品 id
+  var ctxCol = -1; // 右键点中的是第几列（-1 = 点在行上但不在可复制的格里：勾选列/图片列）
+  function closeCtxSub() {
+    var s = $("ctxSub");
+    if (s && !s.hidden) {
+      s.hidden = true;
+      s.innerHTML = "";
+    }
+  }
+  function closeCtxMenu() {
+    var m = $("ctxMenu");
+    if (m && !m.hidden) {
+      m.hidden = true;
+      m.innerHTML = "";
+    }
+    closeCtxSub();
+  }
+  /** 菜单项 HTML：父菜单和子菜单同一套画法（sub=右边带 › 的那条） */
+  function ctxItemHtml(it) {
+    if (it.sep) {
+      return '<div class="ctxsep"></div>';
+    }
+    var cls = "ctxi" + (it.disabled ? " dis" : "") + (it.sub ? " has-sub" : "");
+    return (
+      '<button type="button" class="' + cls + '" data-ctx="' + it.act + '" data-sub="' + (it.sub ? "1" : "") + '"' +
+      (it.disabled ? " disabled" : "") + (it.title ? ' title="' + esc(it.title) + '"' : "") + ">" + esc(it.label) + "</button>"
+    );
+  }
+  /** 一格 → 干净文本（¥ 和千分位去掉，粘进 Excel 是数字；整行/单格/整列共用这一套） */
+  function cellText(td) {
+    var t = String((td && td.textContent) || "").trim();
+    if (/^¥[\d,]+$/.test(t)) {
+      t = t.replace("¥", "").replace(/,/g, "");
+    }
+    return t;
+  }
+  /** 表格一行 → TSV 一行（跳过勾选列、图片列） */
+  function rowCells(tr) {
+    var out = [];
+    var tds = tr.querySelectorAll("td");
+    for (var i = 0; i < tds.length; i++) {
+      var td = tds[i];
+      if (td.classList.contains("selc") || td.classList.contains("pic")) {
+        continue;
+      }
+      out.push(cellText(td));
+    }
+    return out;
+  }
+  function rowTsv(id) {
+    var tr = $("content").querySelector('tr[data-id="' + id + '"]');
+    return tr ? rowCells(tr).join("\t") : "";
+  }
+  /** 复制整行（一条）/ 批量复制整行（多条，按列表顺序）：TSV，一行一条 */
+  function copyRows(ids) {
+    var lines = [];
+    for (var i = 0; i < ids.length; i++) {
+      var tsv = rowTsv(ids[i]);
+      if (tsv) {
+        lines.push(tsv);
+      }
+    }
+    if (!lines.length) {
+      toast("当前视图没有可复制的行（画册视图请切回列表）", true);
+      return;
+    }
+    copyText(lines.join("\n"));
+    toast(lines.length > 1 ? "已复制 " + lines.length + " 行" : "已复制这一行");
+  }
+  /** 复制这一格（右键点在哪格就复制哪格） */
+  function copyCellText(id, col) {
+    var tr = $("content").querySelector('tr[data-id="' + id + '"]');
+    var tds = tr ? tr.querySelectorAll("td") : [];
+    var v = tds[col] ? cellText(tds[col]) : "";
+    if (!v) {
+      toast("这一格是空的", true);
+      return;
+    }
+    copyText(v);
+    toast("已复制这一格");
+  }
+  /** 列名（表头文字；拿不到就写"这一列"） */
+  function colName(idx) {
+    var th = $("content").querySelectorAll("thead th")[idx];
+    return th ? String(th.textContent || "").trim() : "";
+  }
+  /** 复制这一列：本页所有行该列的值，一行一个（空行也占位，粘出去能跟别的列对齐） */
+  function copyColumn(idx) {
+    var trs = $("content").querySelectorAll("tr[data-id]");
+    var out = [];
+    for (var i = 0; i < trs.length; i++) {
+      var tds = trs[i].querySelectorAll("td");
+      if (tds[idx]) {
+        out.push(cellText(tds[idx]));
+      }
+    }
+    if (!out.length) {
+      toast("这一列没东西可复制", true);
+      return;
+    }
+    copyText(out.join("\n"));
+    var nm = colName(idx);
+    toast("已复制" + (nm ? "「" + nm + "」" : "这一列") + " " + out.length + " 行");
+  }
+
+  /** 完整名称：跟电脑端 fullName 一个模板（name_template，默认 {name}{series}{grade}{code}） */
+  function shortGradeLabel(g) {
+    for (var i = 0; i < state.rules.length; i++) {
+      if (num(state.rules[i].grade) === num(g)) {
+        return String(state.rules[i].label || "等级" + num(g));
+      }
+    }
+    return "等级" + num(g);
+  }
+  function displayGradeText(p) {
+    return p && num(p.price_manual) === 1 ? "自定义" : shortGradeLabel(p && p.grade);
+  }
+  function fullNameOf(p) {
+    var tpl = String((state.settings && state.settings.name_template) || "{name}{series}{grade}{code}");
+    return tpl
+      .replace(/\{name\}/g, p.name || "")
+      .replace(/\{category\}/g, p.category || "")
+      .replace(/\{series\}/g, p.series || "")
+      .replace(/\{grade\}/g, displayGradeText(p))
+      .replace(/\{code\}/g, p.code || "");
+  }
+  /** 批量复制完整名称：一行一个，不截断 */
+  function copyFullNames(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var n = fullNameOf(list[i]);
+      if (n) {
+        out.push(n);
+      }
+    }
+    if (!out.length) {
+      toast("没东西可复制", true);
+      return;
+    }
+    copyText(out.join("\n"));
+    toast("已复制 " + out.length + " 个完整名称");
+  }
+  /** 勾中的商品对象，按当前筛选结果的顺序（复制/导出都按这个顺序走） */
+  function selProducts() {
+    var out = [];
+    var all = filtered();
+    for (var i = 0; i < all.length; i++) {
+      if (state.selIds[all[i].id]) {
+        out.push(all[i]);
+      }
+    }
+    return out;
+  }
+  function ctxAction(act) {
+    var id = ctxTarget;
+    var p = findProduct(id);
+    var ps = selProducts();
+    closeCtxMenu();
+    if (act === "bSelAll") {
+      var cnt = setPageSel(true);
+      toast("已勾选本页 " + cnt + " 款");
+      return;
+    }
+    if (act === "bSelNone") {
+      clearSelAll();
+      toast("已取消全部勾选");
+      return;
+    }
+    if (!p) {
+      return;
+    }
+    if (act === "copyRow") {
+      copyRows([id]);
+      return;
+    }
+    if (act === "copyCell") {
+      copyCellText(id, ctxCol);
+      return;
+    }
+    if (act === "copyCol") {
+      copyColumn(ctxCol);
+      return;
+    }
+    if (act === "copyName") {
+      // 2026-11-25 老板：单条也是「完整名称」（跟批量那个同一套模板），不是只复制 name
+      var fn = fullNameOf(p);
+      copyText(fn);
+      toast(fn ? "已复制完整名称" : "这一款还没有名称");
+      return;
+    }
+    if (act === "wm") {
+      exportWmCodes([p.code]);
+      return;
+    }
+    if (act === "bCopyRows") {
+      var ids = [];
+      for (var i = 0; i < ps.length; i++) {
+        ids.push(ps[i].id);
+      }
+      copyRows(ids);
+      return;
+    }
+    if (act === "bCopyNames") {
+      copyFullNames(ps);
+      return;
+    }
+    if (act === "bWm") {
+      exportWmCodes(selCodes());
+    }
+  }
+  function openCtxMenu(x, y, id, col) {
+    var m = $("ctxMenu");
+    if (!m) {
+      return;
+    }
+    ctxTarget = id;
+    ctxCol = typeof col === "number" ? col : -1;
+    closeCtxSub();
+    var n = selCount();
+    var items = [];
+    // 批量操作排**第一条**：勾了就有（≥1 款，2026-11-25 二版老板："批量操作怎么没了 / 都要啊" ——
+    // 原来门槛是 2 款、还压在最底下，勾完看不出来能批量）。子菜单里那五样原样不动。
+    if (n >= 1) {
+      items.push({ act: "__batch", label: "批量操作（已选 " + n + " 款）", sub: true });
+      items.push({ sep: true });
+    }
+    // 复制那一组（2026-11-25 老板定的顺序）：复制（这一格）→ 复制整行 → 复制整列 → 复制完整名称 → 导出水印。
+    // 一组连着排，中间不再插分隔线（"排版不行"就是说这个）。
+    if (ctxCol >= 0) {
+      var tr = $("content").querySelector('tr[data-id="' + id + '"]');
+      var tds = tr ? tr.querySelectorAll("td") : [];
+      items.push({ act: "copyCell", label: "复制", title: tds[ctxCol] ? cellText(tds[ctxCol]) : "" });
+      items.push({ act: "copyRow", label: "复制整行" });
+      items.push({ act: "copyCol", label: "复制整列（本页 " + pageIds().length + " 行）" });
+    } else {
+      items.push({ act: "copyRow", label: "复制整行" });
+    }
+    items.push({ act: "copyName", label: "复制完整名称" });
+    items.push({ act: "wm", label: "导出水印" });
+    m.innerHTML = items.map(ctxItemHtml).join("");
+    m.hidden = false;
+    // 先量出来再定位：贴边时往里收，别跑到屏幕外
+    var w = m.offsetWidth;
+    var h = m.offsetHeight;
+    var left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+    var top = Math.max(8, Math.min(y, window.innerHeight - h - 8));
+    m.style.left = left + "px";
+    m.style.top = top + "px";
+  }
+  /** 子菜单：贴在「批量操作」那条右边，贴边就翻到左边 */
+  function openCtxSub(anchor) {
+    var s = $("ctxSub");
+    if (!s || !anchor) {
+      return;
+    }
+    // 顺序按 2026-11-25 老板给的：先勾选/取消，再复制整行、复制名称，最后导出水印（不写"（N 款）"）
+    s.innerHTML = [
+      { act: "bSelAll", label: "批量勾选" },
+      { act: "bSelNone", label: "批量取消勾选" },
+      { act: "bCopyRows", label: "批量复制整行" },
+      { act: "bCopyNames", label: "批量复制完整名称" },
+      { act: "bWm", label: "批量导出水印" },
+    ]
+      .map(ctxItemHtml)
+      .join("");
+    s.hidden = false;
+    var r = anchor.getBoundingClientRect();
+    var w = s.offsetWidth;
+    var h = s.offsetHeight;
+    var left = r.right + 2;
+    if (left + w > window.innerWidth - 8) {
+      left = Math.max(8, r.left - w - 2);
+    }
+    var top = Math.max(8, Math.min(r.top - 6, window.innerHeight - h - 8));
+    s.style.left = left + "px";
+    s.style.top = top + "px";
+  }
+
+  /** 导出水印（单款/批量共用）：后端打成一个 zip 回来，一次下载一个包（不弹文件夹框） */
+  function exportWmCodes(codes) {
+    if (!codes || !codes.length) {
+      toast("先勾选商品");
+      return;
+    }
+    toast("生成水印包中…（" + codes.length + " 款，图多要等几秒）");
+    invoke("watermarkImagesZip", { codes: codes })
+      .then(function (j) {
+        var m = null;
+        var ps = (j && j.posts) || [];
+        for (var i = 0; i < ps.length; i++) {
+          if (ps[i] && ps[i].type === "wmZip") {
+            m = ps[i];
+            break;
+          }
         }
-        return invoke("loadAll");
+        if (!m || !m.b64) {
+          // 后端已经发过红 toast 就不用再盖一层
+          if (!j.__opFailed) {
+            toast("导出失败，稍后再试", true);
+          }
+          return;
+        }
+        saveB64As(m.b64, m.name || "水印图片.zip", "application/zip");
+        toast("已保存 " + (m.name || "水印图片.zip") + "（" + (m.count || "?") + " 张）");
+      })
+      .catch(function () {
+        toast("导出失败，稍后再试", true);
+      });
+  }
+
+  /** 长按菜单第 3 行：删掉封面当前这张（后端与收尾都跟灯箱删同一套） */
+  function deleteCoverImage() {
+    var d = state.detail;
+    if (!d || !d.cur) {
+      return;
+    }
+    var name = d.cur;
+    if (!window.confirm("删除「" + name + "」这张图？删了就找不回来了。")) {
+      return;
+    }
+    pushLog("⏳删除 " + name + "…");
+    toast("删除中…");
+    invoke("deleteImageFile", { code: d.code, name: name, target: "" })
+      .then(function (j) {
+        if (imgDeleteFailed(j)) {
+          if (!j.__opFailed) {
+            pushLog("❌没删掉，图片还在（原因见上面一行）");
+            toast("没删掉，图片还在（多半正被占用，稍等再试）", true);
+          }
+          return;
+        }
+        toast("已删除 " + name);
+        afterImageDeleted(d.code, name, false);
       })
       .catch(function () {
         pushLog("❌删除失败（可能被别的机器占用）");
@@ -5248,6 +5914,13 @@
       toast("日志已清空");
     };
     $("tabPage").onclick = function (e) {
+      var pz = e.target.closest("[data-pagesize]");
+      if (pz) {
+        setPageSize(num(pz.getAttribute("data-pagesize")));
+        renderPageConfig(); // 重画一遍高亮
+        toast("每页 " + pageSize + " 款（已回到第 1 页）");
+        return;
+      }
       var b = e.target.closest(".zoomtier");
       if (!b) {
         return;
@@ -5603,15 +6276,22 @@
       }
       var id = num(row.dataset.id);
       var field = cell.dataset.ed;
-      // 同一格点第二下 = 确认要改 → 弹输入框；点别处只是换选中
+      // 同一格点第二下 = 确认要改；点别处只是换选中。
+      // ⚠️ 宽屏第二下**不弹 sheet**，直接在这一格里改（2026-11-25）：原来这里一律
+      // openFieldSheet，双击的第二拍先把弹层顶出来了，就地编辑根本轮不到 —— 老板说"没看见"。
       if (selected && num(selected.id) === id && selected.field === field) {
+        clearSelected();
+        if (isWide()) {
+          startInlineEdit(row, cell, findProduct(id));
+          return true;
+        }
         openFieldSheet(row, cell);
         return true;
       }
       clearSelected();
       selected = { id: id, field: field };
       cell.classList.add("sel");
-      pushLog("已选中 " + (FIELD_LABEL[field] || field) + "，再点一下就能改");
+      pushLog("已选中 " + (FIELD_LABEL[field] || field) + (isWide() ? "，双击这一格就能改" : "，再点一下就能改"));
       return true;
     }
 
@@ -5620,6 +6300,21 @@
       // 不然点一下商品就把填了一半的新建表单换成那个商品的详情，输入全丢
       if (document.body.classList.contains("drawer") && $("screen-new").classList.contains("show")) {
         return; // 交给 document 那层的"点面板外面就收起"
+      }
+      // 宽屏勾选列/勾选圈（2026-11-24）：先于一切分发 —— 点了只切换勾选，
+      // 不进详情、不算「改一个值」的第一下（那两套选中态互不相干）
+      var selAllHit = e.target.closest("[data-selall]");
+      if (selAllHit) {
+        toggleSelAll();
+        return;
+      }
+      var selHit = e.target.closest("[data-sel]");
+      if (selHit) {
+        var selRow = selHit.closest("[data-id]");
+        if (selRow) {
+          toggleSel(num(selRow.dataset.id));
+        }
+        return;
       }
       if (tapCell(e.target)) {
         return;
@@ -5658,6 +6353,11 @@
         return;
       }
       clearSelected();
+      // 宽屏（≥820px）双击 = 格子里就地改（像 Excel，少一跳）；手机仍弹底部 sheet
+      if (isWide()) {
+        startInlineEdit(row, cell, findProduct(id));
+        return;
+      }
       selected = { id: id, field: field };
       cell.classList.add("sel");
       openFieldSheet(row, cell);
@@ -5970,7 +6670,9 @@
     // 买家秀角标在封面右下角，跟滑动不冲突；点封面仍是开灯箱（横滑后浏览器不会派发 click，
     // 下面还有个 coverSwipedAt 兜底，双保险）。
     var coverTouch = null; // { x0, y0 }：单指按下时的起点
-    var coverSwipedAt = 0; // 刚横滑翻过图的时间戳：300ms 内的 click（若有）不当作「开灯箱」
+    var coverSwipedAt = 0;
+    // 长按 500ms 弹菜单用（见下面的 touchstart）：手指一动或提前抬手就清掉
+    var coverPressT = null; // 刚横滑翻过图的时间戳：300ms 内的 click（若有）不当作「开灯箱」
     /** 封面滑到上一张/下一张（绕回），滑完闪 x/N 提示 */
     function stepCover(dir) {
       var d = state.detail;
@@ -6001,14 +6703,27 @@
       function (e) {
         if (e.touches.length !== 1) {
           coverTouch = null;
+          clearTimeout(coverPressT);
+          coverPressT = null;
           return; // 双指 = 想捏合放大封面？封面没有缩放，别把滑动状态留下
         }
         var t = e.touches[0];
         coverTouch = { x0: t.clientX, y0: t.clientY };
+        // 长按 0.5s = 弹「保存这张 / 保存水印 / 删除这张」（2026-11-23）。
+        // 和左滑翻图、点开灯箱共存：一动就取消（touchmove 那条），抬手也取消。
+        clearTimeout(coverPressT);
+        coverPressT = setTimeout(function () {
+          coverPressT = null;
+          // 吃掉紧随的 click：不然松手同时还会开灯箱
+          coverSwipedAt = Date.now();
+          openImgSheet();
+        }, 500);
       },
       { passive: true }
     );
     $("dCover").addEventListener("touchend", function (e) {
+      clearTimeout(coverPressT);
+      coverPressT = null;
       if (!coverTouch) {
         return;
       }
@@ -6020,6 +6735,30 @@
         coverSwipedAt = Date.now();
         stepCover(dx < 0 ? 1 : -1); // 往左滑 = 看下一张（跟灯箱、跟朋友圈方向感一致）
       }
+    });
+    // 手指一挪就说明是在滑图/滚页，不是长按
+    $("dCover").addEventListener(
+      "touchmove",
+      function (e) {
+        if (!coverPressT || !coverTouch || !e.touches.length) {
+          return;
+        }
+        var t = e.touches[0];
+        if (Math.abs(t.clientX - coverTouch.x0) > 10 || Math.abs(t.clientY - coverTouch.y0) > 10) {
+          clearTimeout(coverPressT);
+          coverPressT = null;
+        }
+      },
+      { passive: true }
+    );
+    // 电脑浏览器：右键当长按（手机上走上面那条 500ms）
+    $("dCover").addEventListener("contextmenu", function (e) {
+      var d = state.detail;
+      if (!d || !d.cur) {
+        return;
+      }
+      e.preventDefault();
+      openImgSheet();
     });
     $("dCover").onclick = function () {
       // 刚横滑翻过图：个别浏览器滑动后仍会派发 click，别把它当「点封面开灯箱」
@@ -6042,6 +6781,83 @@
       viewerImg = null;
     };
     $("viewerDel").onclick = deleteViewerImage;
+    // 详情页封面长按菜单（2026-11-23）
+    $("dImgSave").onclick = function () {
+      closeImgSheet();
+      saveCoverImage("raw");
+    };
+    $("dImgWm").onclick = function () {
+      closeImgSheet();
+      saveCoverImage("wm");
+    };
+    $("dImgDel").onclick = function () {
+      closeImgSheet();
+      deleteCoverImage();
+    };
+    // 点面板外面那层半透明区 = 收起（2026-11-24 老板：点到其他地方就取消）。
+    // 跟 fieldSheet / newKindSheet 同一套判法：target 就是遮罩本身才算，点面板里不算。
+    $("dImgSheet").onclick = function (e) {
+      if (e.target === $("dImgSheet")) {
+        closeImgSheet();
+      }
+    };
+    // 宽屏右键菜单（2026-11-25）：只服务鼠标，手机没有右键事件
+    $("content").addEventListener("contextmenu", function (e) {
+      if (!isWide()) {
+        return;
+      }
+      var row = e.target.closest("[data-id]");
+      if (!row) {
+        return;
+      }
+      e.preventDefault();
+      // 点在可复制的格子上才给"这一格/这一列"：勾选列、图片列没内容可复制
+      var td = e.target.closest("td");
+      var col = td && !td.classList.contains("selc") && !td.classList.contains("pic") ? td.cellIndex : -1;
+      openCtxMenu(e.clientX, e.clientY, num(row.dataset.id), col);
+    });
+    $("ctxMenu").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-ctx]");
+      if (!b || b.disabled) {
+        return;
+      }
+      // 「批量操作 ›」只负责展开子菜单（触屏/键盘也能点开，不只靠 hover）
+      if (b.getAttribute("data-sub") === "1") {
+        openCtxSub(b);
+        return;
+      }
+      ctxAction(b.getAttribute("data-ctx"));
+    });
+    $("ctxSub").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-ctx]");
+      if (b && !b.disabled) {
+        ctxAction(b.getAttribute("data-ctx"));
+      }
+    });
+    // 鼠标移到「批量操作」那条就展开子菜单（VS Code 那套手感）；移到别的项上就收起来
+    $("ctxMenu").addEventListener("mouseover", function (e) {
+      var b = e.target.closest("[data-ctx]");
+      if (!b) {
+        return;
+      }
+      if (b.getAttribute("data-sub") === "1") {
+        openCtxSub(b);
+      } else {
+        closeCtxSub();
+      }
+    });
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest("#ctxMenu") && !e.target.closest("#ctxSub")) {
+        closeCtxMenu();
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        closeCtxMenu();
+      }
+    });
+    $("content").addEventListener("scroll", closeCtxMenu, true);
+
     $("viewerRetake").onclick = retakeShot;
     // 左右切图：多张图时不用退出来再点下一张
     $("viewerPrev").onclick = function () {

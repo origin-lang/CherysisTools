@@ -196,19 +196,33 @@ if (jsBreak && cssBreak && jsBreak[1] === cssBreak[1]) {
       fails.push(`style.css 里缺少 "${need} { }" 这条规则：宽屏筛选抽屉会盖住那一块或整屏铺开`);
     }
   }
-  // 抽屉样式必须**同时**覆盖详情/新建/设置三屏：JS 的 keepList 里三个都有，
-  // CSS 少一个就是"列表留在下面、面板整屏盖上去"的半坏界面
-  if (!/#screen-detail,\s*#screen-new,\s*#screen-settings\s*\{/.test(css)) {
-    fails.push(
-      "style.css 的抽屉规则里应同时有 #screen-detail / #screen-new / #screen-settings（三屏都要走抽屉）",
-    );
+  // 抽屉样式必须覆盖 JS 名单里的**每一屏** —— 两张名单写岔，就是一个「半坏」的界面
+  // （JS 以为进了抽屉把列表留着，CSS 没生效 → 面板整屏盖上去、左边留白）。
+  // 2026-11-23 起名单不止三屏（直播/进货/工具也进来了），所以直接拿 app.js 的
+  // DRAWER_SCREENS 跟 CSS 那条选择器对账，**不再写死屏名** —— 加屏忘了改 CSS 会在这拦下。
+  const drawerIds = [];
+  const tableM = js.match(/var DRAWER_SCREENS = \{([\s\S]*?)\};/);
+  if (tableM) {
+    const idRe = /"(screen-[a-z-]+)"\s*:/g;
+    let mm;
+    while ((mm = idRe.exec(tableM[1]))) {
+      drawerIds.push(mm[1]);
+    }
   }
-  if (
-    !/id === "screen-detail" \|\| id === "screen-new" \|\| id === "screen-settings"/.test(
-      js.replace(/\s+/g, " "),
-    )
-  ) {
-    fails.push("app.js 的 keepList 里应同时包含 screen-detail / screen-new / screen-settings");
+  if (!drawerIds.length) {
+    fails.push("app.js 里找不到 DRAWER_SCREENS 名单（宽屏抽屉的屏清单）");
+  } else {
+    const selM = css.match(/#screen-detail,[\s\S]*?\{/);
+    const selText = selM ? selM[0] : "";
+    const missing = drawerIds.filter((id) => selText.indexOf("#" + id) < 0);
+    if (missing.length) {
+      fails.push(
+        "style.css 的抽屉规则少了这几屏：" + missing.join(" / ") + "（JS 当抽屉、CSS 按整屏画 = 左边一片空白）",
+      );
+    }
+  }
+  if (!/keepList = !!DRAWER_SCREENS\[id\] && isWide\(\)/.test(js.replace(/\s+/g, " "))) {
+    fails.push("app.js 的 keepList 应该查 DRAWER_SCREENS（不要再写死屏名）");
   }
 }
 
