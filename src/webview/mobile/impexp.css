@@ -1,0 +1,326 @@
+/* 导出商品 / 导入商品（2026-11-25，三版：注释全撤、按钮统一裸胶囊）
+   一屏只干一件事，留白给足：卡片内边距 20/16/22、块与块 18、胶囊之间 8。
+   ⚠️ 这两个屏是独立 <section>，**不在 #screen-settings 里**，所以 .card 不吃那条 14px 内边距，
+      必须在这里自己补。
+   ⚠️ 按钮一律「裸胶囊」：淡底无边框 = 没选，实心绿白字 = 选。不带描边、不做轨道框
+      （老板 2026-11-25 晚：「总感觉按钮丑丑的」，描边胶囊就是那股怪味的来源）。
+   主题色一律走变量（--brand/--card/--line/--muted/--fg/--soft），暗色模式自动跟着变。 */
+
+#screen-export .card,
+#screen-import .card {
+  padding: 20px 16px 22px;
+}
+
+.ie-block {
+  margin: 0 0 18px;
+}
+
+.ie-block:last-of-type {
+  margin-bottom: 10px;
+}
+
+.ie-lab {
+  display: block;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- 裸胶囊：单选（范围 / 重复编号）与多选（列 / 图片）共用一套 ---------- */
+.ie-seg,
+.ie-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ie-seg > button,
+.ie-chip {
+  min-height: 36px;
+  min-width: 0;
+  padding: 0 14px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--fg);
+  background: var(--soft);
+  border: 0;
+  border-radius: 18px;
+  white-space: nowrap;
+}
+
+/* 选中：实心绿（全局「大胶囊」语言，页签/开关都是这一套） */
+.ie-seg > button.on,
+.ie-chip.on {
+  color: #fff;
+  background: var(--brand);
+  font-weight: 600;
+}
+
+/* 条数：跟着按钮走，比正文小一号，别抢字 */
+.ie-seg > button b {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.ie-seg > button.on b {
+  opacity: 0.9;
+}
+
+/* 禁用：够灰但不至于看不见（「当前筛选」没筛选时 / 「已勾选」0 个时） */
+.ie-seg > button:disabled {
+  opacity: 0.35;
+}
+
+/* 没勾「带图」时，1:1 与水印压暗一档（点了会自动把带图勾上，所以不是 disabled） */
+.ie-seg > button.ie-dim {
+  opacity: 0.4;
+}
+
+/* 编号：永远参与、点不动，压暗一档 */
+.ie-chip.ie-fixed {
+  opacity: 0.55;
+}
+
+/* 一组芯片：上面一行小标签（常用 / 其他 / 基础信息 …），下面一行芯片 */
+.ie-colgroup {
+  margin-bottom: 12px;
+}
+
+.ie-colgroup:last-child {
+  margin-bottom: 0;
+}
+
+.ie-glab {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 导入屏那行「顺序： 编号 → 名称 → 进价」（字段分了组，光看芯片看不出列位） */
+.ie-order {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+/* ---------- 主按钮 ---------- */
+/* 导出 / 确认导入：通栏大胶囊。全局 button 有 min-height:var(--tap)，这里抬到 48 */
+.ie-go {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--brand);
+  border: 0;
+  border-radius: 999px;
+}
+
+.ie-go:disabled {
+  opacity: 0.45;
+}
+
+/* ⚠️ 自带 display 的元素加 [hidden] 要显式 display:none，否则 hidden 属性会被上面那条盖掉 */
+.ie-go[hidden] {
+  display: none;
+}
+
+/* 「解析预览」：同一套裸胶囊，淡底、通栏 */
+.ie-btns {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ie-btns button {
+  flex: 1;
+  min-height: 42px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--soft);
+  border: 0;
+  border-radius: 999px;
+}
+
+.ie-btns button[hidden] {
+  display: none;
+}
+
+/* ---------- 输入框 ---------- */
+/* 字号必须 ≥16px（<16px 时 iOS 聚焦会自动放大整页），所以写 16 而不是 13 */
+#ieText,
+.ie-codes {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+#ieText {
+  min-height: 170px;
+}
+
+/* 指定编号：两行高就够，别跟粘贴框抢地方 */
+.ie-codes {
+  min-height: 84px;
+  margin-top: 10px;
+}
+
+.ie-codes[hidden] {
+  display: none;
+}
+
+/* ---------- 输入框右上角那颗「清空 ✕」----------
+   有字才露（impexp.js 的 paintWipes 管显隐）；textarea 右侧留 44px，
+   否则长行的字会从 ✕ 底下穿过去。 */
+.ie-paste {
+  position: relative;
+}
+
+.ie-paste textarea {
+  padding-right: 46px;
+}
+
+.ie-wipe {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--soft);
+  border: 0;
+  border-radius: 50%;
+}
+
+.ie-wipe:active {
+  color: var(--fg);
+  background: var(--line);
+}
+
+/* 自己写了 display:flex，[hidden] 必须显式盖掉 */
+.ie-wipe[hidden] {
+  display: none;
+}
+
+/* ---------- 预览 ---------- */
+.ie-preview {
+  margin-top: 18px;
+}
+
+.ie-preview[hidden] {
+  display: none;
+}
+
+.ie-pv-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.ie-pv-sum > span {
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--fg);
+}
+
+.ie-pv-new {
+  color: var(--brand) !important;
+}
+
+.ie-pv-upd {
+  color: var(--accent) !important;
+}
+
+.ie-pv-skip {
+  color: var(--muted) !important;
+}
+
+.ie-pv-bad {
+  color: var(--danger) !important;
+}
+
+.ie-pv-warn {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--danger);
+  background: rgba(214, 69, 69, 0.08);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.ie-pv-more,
+.ie-pv-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ie-pv-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ie-pv-row {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 3px 10px;
+  padding: 9px 10px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ie-pv-row:last-child {
+  border-bottom: 0;
+}
+
+.ie-pv-code {
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.ie-pv-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.ie-pv-detail {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-all;
+}

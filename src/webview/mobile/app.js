@@ -40,6 +40,9 @@
     // 宽屏批量操作勾的 id 集（2026-11-24）：键 = 商品 id，值 1。只在本页内存里，不落库 ——
     // 跟电脑端 selectedProducts 同一思路；手机窄屏没有勾选列，也用不到。
     selIds: {},
+    // 「已勾选 N」胶囊开着时列表只显示勾过的（2026-11-25 晚老板的甲方案）。
+    // 页内开关：刷新/切屏回来都归零 —— 勾选本身都不落库，这个视图更不用记。
+    selOnly: false,
     rules: [],
     alert: 0,
     view: "gallery",
@@ -1298,6 +1301,10 @@
     var q = scopeUsesText(scope) ? state.q.trim().toLowerCase() : "";
     var cq = codeQuery();
     var out = state.products.filter(function (p) {
+      // 「已勾选」视图（甲）：跟其它条件叠加 —— 搜了字再开它 = 勾过的且匹配搜索的
+      if (state.selOnly && !state.selIds[p.id]) {
+        return false;
+      }
       if (!matchCodeQuery(p.code, cq)) {
         return false;
       }
@@ -2067,9 +2074,18 @@
     $("btnFilter").classList.toggle("has", pills.length > 0);
     var bar = $("activeBar");
     var drawer = $("activeDrawer");
-    // 整条都没条件、排序也是默认 → 整块藏掉，一格像素都不占。
+    // 勾全被清掉时视图自动退回（列表只显示"勾过的"却没有勾 = 一张空表，看着像坏了）
+    if (state.selOnly && !selCount()) {
+      state.selOnly = false;
+    }
+    var selN = selCount();
+    var selPill = selN
+      ? '<button type="button" class="pill selOnly' + (state.selOnly ? " on" : "") +
+        '" data-clr="selOnly" title="只看已勾选；再点一下取消"><span>已勾选 ' + selN + "</span></button>"
+      : "";
+    // 整条都没条件、排序也是默认、也没在「已勾选」视图 → 整块藏掉，一格像素都不占。
     // 兜底「清除全部」一定把排序也归到 code，所以正常走不到「只剩排序」这一步
-    if (!pills.length && state.sort === "code") {
+    if (!pills.length && state.sort === "code" && !selN) {
       bar.innerHTML = "";
       bar.classList.remove("show");
       if (drawer) {
@@ -2103,11 +2119,12 @@
     if (head + (hasSort ? 1 : 0) <= cap + 1) {
       // 放得下：全摊开，不出现「+N」
       state.pillExpand = false;
-      bar.innerHTML = all.map(pillHtml).join("");
+      bar.innerHTML = selPill + all.map(pillHtml).join("");
     } else {
       // 放不下：露前 cap 条真条件 + 排序（一定露，见上）+「+N」+ 清除
       var hidden = all.slice(cap, head);
-      var lead = all.slice(0, cap).map(pillHtml).join("");
+      // 「已勾选」摆在最前面：它是入口不是条件，永远露着，不进「+N」的省略逻辑
+      var lead = selPill + all.slice(0, cap).map(pillHtml).join("");
       lead += pillHtml({
         c: "more",
         more: 1,
@@ -2116,6 +2133,7 @@
         x: false,
       });
       lead += sortIsh.map(pillHtml).join("");
+      lead += selPill;
       lead += '<button type="button" class="pill clear" data-clr="all">清除</button>';
       bar.innerHTML = lead;
       if (drawer) {
@@ -2155,6 +2173,7 @@
       // 加「只看套装」时漏改它 → 点过「清除全部」之后 enum.kind 变 undefined，
       // 再点套装圆片就是 undefined["1"] 抛错（圆片不亮、列表不动、"清除全部失效"都是这一处）。
       state.filters = { enum: emptyEnumFilters(), num: {} };
+      state.selOnly = false; // 清除全部 = 回到"全部"，勾选保留（那是勾选，不是筛选）
       state.q = "";
       // 清除全部**连排序一起复位**：条件条只在「有条件或有非默认排序」时出现，
       // 留个排序在那儿会让一整行留着却只剩一颗「排序 ✕」，白占地方
@@ -2163,6 +2182,9 @@
       $("q").value = "";
       updateQHint("");
       syncScopeControls();
+    } else if (code === "selOnly") {
+      // 甲方案的开关：这颗胶囊没有 ✕，点它本身就是在切换
+      state.selOnly = !state.selOnly;
     } else if (code === "q") {
       state.q = "";
       $("q").value = "";
@@ -4241,6 +4263,7 @@
       state.selIds[id] = 1;
     }
     syncSelRow(id);
+    renderActive(); // 「已勾选 N」的 N 要跟手（其它路径都走 renderList，这里没有）
   }
   /** 本页所有行/卡的 id（表格是 tr，画册是 .card，都带 data-id） */
   function pageIds() {
@@ -5732,6 +5755,8 @@
     "screen-purchase-detail": 1,
     "screen-tools": 1,
     "screen-retcheck": 1,
+    "screen-export": 1,
+    "screen-import": 1,
   };
   function show(id) {
     // 宽屏看详情/新建/设置/直播时列表**不关**：面板从右边滑出来，左边那份列表还在
@@ -7117,6 +7142,28 @@
     /** 订阅一种回包消息（可挂多个；同类型消息也会照常走主链） */
     on: function (type, fn) {
       (msgHooks[type] || (msgHooks[type] = [])).push(fn);
+    },
+    /** 把 base64 存成本地文件（导入导出屏下载 xlsx 用；跟水印 zip 同一个出口） */
+    saveB64As: function (b64, name, mime) {
+      saveB64As(b64, name, mime);
+    },
+    /** 当前筛选（含排序）后的编号，顺序跟列表一致 —— 导出「当前筛选结果」用它 */
+    filteredCodes: function () {
+      return filtered().map(function (p) {
+        return p.code;
+      });
+    },
+    /** 库里一共多少款（导出屏「全部 N」用它；不受筛选影响） */
+    totalCount: function () {
+      return state.products.length;
+    },
+    /** 现在有没有筛选条件（排序不算）—— 导出屏据此禁用「当前筛选」 */
+    filterActive: function () {
+      return activePills().length > 0;
+    },
+    /** 当前勾选（宽屏勾选列）的编号，按列表顺序 —— 导出「已勾选」用它 */
+    selectedCodes: function () {
+      return selCodes();
     },
     /** 按编号找商品（进货单要拿它显示名称）；找不到回 null */
     findProductByCode: function (code) {

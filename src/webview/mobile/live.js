@@ -627,7 +627,11 @@
     var btn = $("liveGenLong");
     if (btn) {
       btn.disabled = !!on;
-      btn.textContent = on ? "生成中…" : "生成长图";
+      // 只换标题那几个字：整颗按钮的 textContent 会把下面那行 <em> 说明一起冲掉
+      var t = $("liveGenLongT");
+      if (t) {
+        t.textContent = on ? "生成中…" : "生成长图";
+      }
     }
     var box = $("liveGroups");
     if (box) {
@@ -943,6 +947,9 @@
     var genLong = $("liveGenLong");
     if (genLong) {
       genLong.onclick = function () {
+        // 先把设置层收掉：生成长图是长活儿，得看得见列表和上面那行「生成中…」
+        // （放在 genStart 前面：没填格子时它只弹个 toast，层收掉也不碍事）
+        closeSheet();
         genStart("long", null);
       };
     }

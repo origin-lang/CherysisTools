@@ -371,6 +371,18 @@ textarea {
   background: var(--accent, #1b64f2);
   border-color: var(--accent, #1b64f2);
 }
+/* 「已勾选 N」（甲方案）：亮起 = 实心绿；平时跟软胶囊一个低调样子 */
+.pill.selOnly {
+  color: var(--fg);
+  background: var(--soft);
+  border-color: var(--line);
+}
+.pill.selOnly.on {
+  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
+  font-weight: 600;
+}
 
 /* 筛选展开区：在当前屏内展开，列表还在下面，能看着它变 */
 .filterpanel {
@@ -1677,6 +1689,8 @@ tr.sel > td {
 .card {
   position: relative;
 }
+/* 勾选圈弱化（2026-11-25 晚老板挑 C 档）：平时半透明、悬停才变实 ——
+   宽屏鼠标专属；勾了（.on）/ 卡在 .sel 状态照旧实心绿，一眼认得出勾过谁 */
 .card .selring {
   display: none;
   position: absolute;
@@ -1685,12 +1699,18 @@ tr.sel > td {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1.5px solid var(--muted);
+  background: rgba(255, 255, 255, 0.45);
+  border: 1.5px solid rgba(138, 150, 143, 0.4);
   z-index: 2;
   box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s;
 }
-.card .selring.on {
+.card .selring:hover {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: var(--muted);
+}
+.card .selring.on,
+.card.sel .selring {
   border-color: var(--brand);
   background: var(--brand);
   display: flex;
@@ -2445,7 +2465,9 @@ img.ncp-thumb[hidden] {
   #screen-purchase,
   #screen-purchase-detail,
   #screen-tools,
-  #screen-retcheck {
+  #screen-retcheck,
+  #screen-export,
+  #screen-import {
     position: fixed;
     top: 0;
     right: 0;
@@ -3184,7 +3206,6 @@ img.ncp-thumb[hidden] {
    抽屉模式下底部 tab 栏只铺到抽屉左边（body.drawer #tabbar 缩了），
    浮条不能再按 --tabbar 让高度，改成贴抽屉底；left/right 也得收进抽屉宽。 */
 @media (min-width: 820px) {
-  #screen-live .lv-addbar,
   #screen-live .lo-addbar {
     left: auto;
     right: 0;

@@ -21,6 +21,8 @@
          模块化原则（老板定的）：一个功能 = 自己的 js + 自己的 css，摘掉就删对应几行。 -->
     <link rel="stylesheet" href="/toolkit.css" />
     <link rel="stylesheet" href="/retcheck.css" />
+    <!-- 导入导出（2026-11-25）：工具箱里的第二个工具，一屏同时管导出与粘贴导入 -->
+    <link rel="stylesheet" href="/impexp.css" />
     <!-- ===== 加到主屏幕（PWA-lite）=====
          手机浏览器「添加到主屏幕」后变成全屏图标，没有地址栏。只有 manifest + 这几个 meta，
          **没有 service worker**（667 是局域网纯 HTTP，浏览器不给注册 SW；也正因如此，
@@ -620,10 +622,14 @@
              就是感觉电脑更快，但是可以暴露生成长图的功能」）→ 底栏只剩「生成长图」，
              原来那个三出口下拉（全部九宫格 / HTML 样品 / 一张长图）整块撤了。
              每组自己的「生成这组」还留着（单张，够快）。 -->
-      <div class="lv-addbar">
-        <button id="liveAddGroup" class="primary" type="button">＋ 加一组</button>
-        <button id="liveGenLong" class="lv-genlong" type="button">生成长图</button>
-      </div>
+      <!-- 2026-11-25 晚老板：「加一组能不能右下角显示一个 + 号那种，悬浮，而不是一行」。
+           于是那条浮动条整条撤了：
+             · 「＋ 加一组」→ 右下角圆形悬浮钮（.lv-fab，absolute 跟着本屏走，不压页签栏）
+             · 「生成长图」→ 搬进下面的 ⚙ 设置弹层：重活、误触代价大（一点就排队生成），
+               藏进设置里最安全；加组是高频动作，反而必须留在外面点得到。 -->
+      <button id="liveAddGroup" class="lv-fab" type="button" title="加一组" aria-label="加一组">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
       <!-- 设置：编号怎么标 + 清空格子。
            ⚠️ 清空放在这里而不是底栏：底栏是"干活"的地方，清空是破坏性操作，两者不能挨着。
            口径跟电脑端 clearLivePlan 一致：**组留着**、9 格全清（不是删组）。 -->
@@ -638,6 +644,12 @@
             <button type="button" data-mode="none">不标</button>
           </div>
           <p id="liveCfgHint" class="lv-cfg-hint"></p>
+          <!-- 生成长图（2026-11-25 晚从底栏搬进来）：生成整张九宫格长图，会排队跑一会儿。
+               ⚠️ 主标题要单独一个 #liveGenLongT：live.js 的 setGenBusy 生成中会把字换成「生成中…」，
+                  直接改整个按钮的 textContent 会把下面那行说明冲掉。 -->
+          <button id="liveGenLong" class="lv-opt" type="button">
+            <span id="liveGenLongT">生成长图</span><em>整张九宫格长图 · 点了开始排队生成</em>
+          </button>
           <button id="liveCfgClear" class="lv-opt lv-danger" type="button">清空所有格子<em>组留着，9 格全空；商品本身不动</em></button>
           <!-- 「好了」撤了（2026-11-17 晚老板：「不就是确认和取消吗，好奇怪」）——
                设置即点即生效、没有东西要确认，点弹层外面灰蒙层就关（live.js 接的）。 -->
@@ -1015,6 +1027,109 @@
       </main>
     </section>
 
+    <!-- ===== 导出商品 / 导入商品（2026-11-25，impexp.js）=====
+         ⚠️ 二版按老板要求**拆成两屏**（"不要坐一起"）：工具页两张卡各进各的，互不挤。
+         核心不是搬一套新逻辑：导出走后端 exportProducts(inline)，生成完以 base64 回传浏览器下载；
+         导入直接复用电脑端的 previewImportProducts / commitImportProducts（两段式 + token）。
+         宽屏跟设置页一样右侧抽屉（名单在 app.js 的 DRAWER_SCREENS，CSS 在 820px 那段，两处必须同步）。 -->
+    <section id="screen-export" class="screen">
+      <header class="bar">
+        <!-- 回工具主页（2026-11-25 老板：点进来就只有底部「工具」格能回去，
+             不小心点错一张卡还得重进一遍）。样式跟商品详情页顶栏那颗同一套：无框幽灵按钮 + 箭头 + 回哪儿。
+             ⚠️ 只挂 data-back-tools，点击绑定在 toolkit.js（工具页的主人），这里不写 onclick。 -->
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">导出商品</span>
+      </header>
+      <main class="content">
+        <div class="card ie-card">
+          <!-- 2026-11-25 晚老板：注释全撤，"就是导出 Excel：当前筛选，简洁一点"。
+               范围四档一律裸胶囊（跟页签/开关同一套语言）：淡底 = 没选，实心绿 = 选。
+               条数由 impexp.js 现算填进 <b>：当前筛选=列表筛出来的、全部=库里总数、已勾选=宽屏打勾的。
+               「当前筛选」在一条筛选都没有时禁用（电脑端同款），「已勾选」0 个时也禁用。 -->
+          <div class="ie-block">
+            <div class="ie-lab">范围</div>
+            <div class="ie-seg" id="ieScopeRow">
+              <button type="button" data-ie-scope="filtered">当前筛选<b></b></button>
+              <button type="button" data-ie-scope="all">全部<b></b></button>
+              <button type="button" data-ie-scope="sel">已勾选<b></b></button>
+              <button type="button" data-ie-scope="codes">指定编号</button>
+            </div>
+            <!-- 指定编号：选这一档才露出来。编号按空格/逗号/换行分隔，导出前会拿库里核对一遍 -->
+            <div class="ie-paste">
+              <textarea id="ieCodes" class="ie-codes" spellcheck="false" autocapitalize="characters" hidden
+                placeholder="编号，空格 / 逗号 / 换行都行&#10;A001 A002 A003"></textarea>
+              <!-- 清空 ✕（2026-11-25 晚老板）：有字才露；点了顺带把「导出」按钮的可用状态重算 -->
+              <button class="ie-wipe" type="button" data-wipe="ieCodes" aria-label="清空" hidden>✕</button>
+            </div>
+          </div>
+          <div class="ie-block">
+            <div class="ie-lab">列</div>
+            <!-- 分组由 impexp.js 画：常用一档、其他一档 -->
+            <div id="ieChips"></div>
+          </div>
+          <div class="ie-block">
+            <div class="ie-lab">图片</div>
+            <div class="ie-seg" id="ieFlags">
+              <button type="button" data-ie-flag="img">带图</button>
+              <button type="button" data-ie-flag="square">1:1</button>
+              <button type="button" data-ie-flag="wm">水印</button>
+            </div>
+          </div>
+          <button type="button" class="ie-go" id="ieExport">导出 Excel</button>
+        </div>
+      </main>
+    </section>
+
+    <section id="screen-import" class="screen">
+      <header class="bar">
+        <!-- 回工具主页（2026-11-25 老板：点进来就只有底部「工具」格能回去，
+             不小心点错一张卡还得重进一遍）。样式跟商品详情页顶栏那颗同一套：无框幽灵按钮 + 箭头 + 回哪儿。
+             ⚠️ 只挂 data-back-tools，点击绑定在 toolkit.js（工具页的主人），这里不写 onclick。 -->
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">导入商品</span>
+      </header>
+      <main class="content">
+        <div class="card ie-card">
+          <!-- 2026-11-25 晚：说明注释全撤（老板："导入商品同理不需要注释"）。
+               只剩一行「顺序：编号 → …」小字 —— 字段分了两组，光看芯片看不出第几列是谁，
+               而粘贴是按列对齐的，这行删了就容易填错列。 -->
+          <div class="ie-block">
+            <div class="ie-lab">列</div>
+            <!-- 分组由 impexp.js 画：基础信息 / 价格与状态 -->
+            <div id="ieImpChips"></div>
+            <p class="ie-order" id="ieImpOrder"></p>
+          </div>
+          <div class="ie-block">
+            <div class="ie-lab">重复编号</div>
+            <div class="ie-seg" id="ieModeRow">
+              <button type="button" data-ie-mode="both">新增＋修改</button>
+              <button type="button" data-ie-mode="add">只新增</button>
+              <button type="button" data-ie-mode="update">只修改</button>
+            </div>
+          </div>
+          <div class="ie-block">
+            <div class="ie-paste">
+              <textarea id="ieText" spellcheck="false" placeholder="从表格整块复制粘进来&#10;A001	铜合金锆石手链	C类	12"></textarea>
+              <!-- 清空 ✕：一次粘错一整屏，重新全选反而不方便（手机上尤其），点一下清干净，
+                   预览块和「确认导入」也一起收掉 —— 那份预览是照着旧文本算出来的 -->
+              <button class="ie-wipe" type="button" data-wipe="ieText" aria-label="清空" hidden>✕</button>
+            </div>
+          </div>
+          <div class="ie-btns">
+            <button type="button" id="iePrev">解析预览</button>
+          </div>
+          <div id="iePrevBox" class="ie-preview" hidden></div>
+          <button type="button" class="ie-go" id="ieCommit" hidden>确认导入</button>
+        </div>
+      </main>
+    </section>
+
     <!-- ===== 退货核对（2026-10-20，retcheck.js）=====
          粘贴一批条形码做「退货清单」→ 摄像头连续扫：
          在清单里（要退的）= 红 + 高音 + 尬住等「知道了」；不在 = 绿 + 低音，自动下一个。
@@ -1022,6 +1137,11 @@
          骨架只放壳，内容全在 retcheck.js 里画（红层 #retRedSheet 常驻本屏、hidden 控制）。 -->
     <section id="screen-retcheck" class="screen">
       <header class="bar">
+        <!-- 回工具主页：跟导出/导入两屏同一个按钮、同一套样式 -->
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
         <span class="title">退货核对</span>
       </header>
       <main class="content">
@@ -1126,5 +1246,7 @@
     <script src="/toolkit.js"></script>
     <!-- 退货核对：工具箱里的第一个工具。排在 toolkit.js 之后（它从 toolkit 的 TOOLS 表注册进列表） -->
     <script src="/retcheck.js"></script>
+    <!-- 导入导出：工具箱里的第二个工具，同上（toolkit.js 注册了工具卡，这里只负责这一屏） -->
+    <script src="/impexp.js"></script>
   </body>
 </html>

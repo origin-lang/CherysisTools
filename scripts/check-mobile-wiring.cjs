@@ -1025,11 +1025,21 @@ const liveFn = (name) => {
   if (!/id="liveCfgBtn"/.test(html)) {
     fails.push("顶栏没有「配置」那颗（#liveCfgBtn）：编号怎么标在手机上就没地方改");
   }
-  const addbar = /<div class="lv-addbar">([\s\S]*?)<\/div>/.exec(html);
-  if (!addbar) {
-    fails.push('index.html 里没有 <div class="lv-addbar">：底栏那条浮动条不在（生成全部也没地方放）');
-  } else if (!/id="liveAddGroup"/.test(addbar[1]) || !/id="liveGenLong"/.test(addbar[1])) {
-    fails.push("底栏那条里不是「＋ 加一组」和「生成长图」两颗并排：2026-10-18 老板定的是这两颗");
+  // 2026-11-25 晚老板：「加一组能不能右下角显示一个 + 号那种，悬浮，而不是一行」
+  // → 底栏那条 .lv-addbar 整条撤了：加组变 .lv-fab 圆钮、生成长图搬进设置弹层 #liveCfg。
+  if (/class="lv-addbar"/.test(html)) {
+    fails.push("index.html 又出现 .lv-addbar：底栏那条已撤（加组改悬浮圆钮、生成长图进设置）");
+  }
+  if (!/id="liveAddGroup"[^>]*class="lv-fab"/.test(html)) {
+    fails.push("「＋ 加一组」不是悬浮圆钮（#liveAddGroup.lv-fab）：老板 11-25 晚要的是右下角 + 号");
+  }
+  if (!/id="liveGenLong"/.test(html)) {
+    fails.push("#liveGenLong 不见了：生成长图没地方点");
+  } else if (!/id="liveCfgHint"[\s\S]{0,600}?id="liveGenLong"/.test(html)) {
+    fails.push("#liveGenLong 不在设置弹层里：生成长图是重活、误触代价大，必须收进 ⚙（2026-11-25 晚）");
+  }
+  if (!/id="liveGenLongT"/.test(html)) {
+    fails.push("生成长图少了 #liveGenLongT：生成中改字不能整颗 textContent（会把下面那行说明冲掉）");
   }
   if (!/id="liveLabelSeg"/.test(html)) {
     fails.push("配置弹层里没有 #liveLabelSeg：编号标注的四个档位没地方摆");
@@ -1418,8 +1428,8 @@ const liveFn = (name) => {
       if (!/\.lv-groups\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
         fails.push("liveorder.css 缺 .lv-groups[hidden]{display:none}：切到点单时排品组还糊在下面");
       }
-      if (!/\.lv-addbar\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
-        fails.push("liveorder.css 缺 .lv-addbar[hidden]{display:none}：切到点单时「加一组/生成长图」底栏还浮着");
+      if (!/\.lv-fab\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
+        fails.push("liveorder.css 缺 .lv-fab[hidden]{display:none}：切到点单时「加一组」圆钮还浮着");
       }
       // 2026-11-17：清空入口从列表尾巴撤到顶栏 ⚙——尾巴按钮必须不在，分发必须在
       if (/loClearBtn/.test(html)) {
@@ -1471,8 +1481,8 @@ const liveFn = (name) => {
     if (!/\.lv-inp\s*\{[\s\S]{0,200}?font-size:\s*16px/.test(lcss)) {
       fails.push(".lv-inp 字号不是 16px：iOS 上聚焦小于 16px 的输入框会**整页放大**");
     }
-    if (!/\.lv-addbar[\s\S]{0,260}?bottom:\s*calc\(var\(--tabbar\)/.test(lcss)) {
-      fails.push("「＋ 加一组」没浮在底部 tab 栏上方（bottom 要读 --tabbar）：会被 tab 栏压住半截");
+    if (!/\.lv-fab[\s\S]{0,320}?bottom:\s*calc\(var\(--tabbar\)/.test(lcss)) {
+      fails.push("「＋ 加一组」圆钮没浮在底部 tab 栏上方（bottom 要读 --tabbar）：会被 tab 栏压住半截");
     }
     // 出图那几层（2026-10-17 晚加）：[hidden] 少一个，弹层就会一直盖在屏幕上
     // （.lv-artsbg 2026-10-18 随「已生成」层一起删了 —— 回来了就是有人把入口又堆了回去）
@@ -1485,8 +1495,8 @@ const liveFn = (name) => {
     if (!/\.lv-arttip\s*\{/.test(lcss)) {
       fails.push(".lv-arttip 不见了：弹层上没写「长按图片」的提示，他不知道怎么存进相册");
     }
-    if (!/\.lv-addbar\s*\{[\s\S]{0,200}?display:\s*flex/.test(lcss)) {
-      fails.push(".lv-addbar 不是 flex 两颗并排：老板挑的 A 档是「加一组 + 全部生成」并排");
+    if (!/\.lv-fab\s*\{[\s\S]{0,220}?display:\s*flex/.test(lcss)) {
+      fails.push(".lv-fab 不是 flex 居中：圆圈里的 + 号会贴左上角");
     }
     if (!/\.lv-seg\s*\{[\s\S]{0,200}?display:\s*flex/.test(lcss)) {
       fails.push(".lv-seg 不是 flex：编号四态会竖着堆成四行，弹层一下占掉半屏");

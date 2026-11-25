@@ -111,6 +111,8 @@ interface PendingImportPlan {
   skipped: number;
   bad: string[];
   dup: string[];
+  // 列数不够的行（勾了 N 列、这行只有 M 列）：只提示不拦
+  shortLines: string[];
   // ===== 套装（可整体移除）===== 因「T 开头」被挡下的行（导入不做套装，但要让用户知道是哪几行、为什么）
   setBlocked: string[];
 }
@@ -142,6 +144,8 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
     skipped: number;
     bad: string[];
     dupLines: string[];
+    // 列数不够的行（勾了 N 列、这行只有 M 列）：只提示不拦，但必须让人看见 —— 见下方用法
+    shortLines: string[];
     setBlocked: string[];
     displayRows: Array<{
       kind: "new" | "update";
@@ -171,6 +175,9 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
     const gradesToEnsure = new Set<number>();
     const bad: string[] = [];
     const dupLines: string[] = [];
+    // 这一行拆出来的列数 < 勾选的列数 = 后面的列整块缺了。不拦（有人就是只想填前几列），
+    // 但要在预览里点出来：不然"进价被当成名称"这种错位永远是自己发现不了（2026-11-25）。
+    const shortLines: string[] = [];
     // ===== 套装（可整体移除）=====
     // 导入表是「一行一个商品、一列一个字段」，而"谁包含谁"是**关系**不是字段，
     // 硬塞进某一列会让语义变脏（商家原话："这个组成不是字段吧"）。所以导入整条链路不做套装。
@@ -189,8 +196,11 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
     let skipped = 0;
     const lines = String(text ?? "").split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      const raw = lines[i].trim();
-      if (!raw) {
+      // ⚠️ 只削首尾的**空格**，不削 Tab：行尾的空单元格也是一列（Excel 整块复制时
+      //    最后一列是空的就是 "…\t\t"），trim() 一刀切会让这一行少一到两列，
+      //    于是对着一张明明填满的表格报"列数不够"（2026-11-25 实测抓到）。
+      const raw = lines[i].replace(/^[ \u3000]+/, "").replace(/[ \u3000]+$/, "");
+      if (!raw || !raw.replace(/[\s\u3000]/g, "")) {
         continue;
       }
       const parts = splitCells(raw);
@@ -199,6 +209,13 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       }
       if (isHeaderRow(parts)) {
         continue;
+      }
+      // 只有 Tab 粘贴才谈得上"列对不齐"：Excel 整块复制时每行必带 Tab、空单元格也是两个 Tab。
+      // 纯一列编号/纯空格分隔（有人就爱敲 `A001 名称`）不算，别给每一行都报警。
+      if (raw.indexOf("\t") >= 0 && parts.length < importFields.length) {
+        shortLines.push(
+          `行${i + 1}: 只有 ${parts.length} 列（勾了 ${importFields.length} 列：${importFields.join("/")}），缺的列按空值处理`,
+        );
       }
       const code = codeFromCell(parts[0]);
       if (!code) {
@@ -218,16 +235,23 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
           skipped++;
           continue;
         }
+        // 这一格"有没有填"：列对不上时（少列）算没填；**空单元格也算没填**（2026-11-25）——
+        // splitCells 现在会保留 Tab 之间的空单元格，不这么判的话，一个空着的名称格会被当成
+        // "把名称改成空"，一个空着的进价格会被当成"进价改成 0"。
         const has = (key: string) => {
           const idx = importFields.indexOf(key);
-          return idx >= 0 && idx < parts.length;
+          return idx >= 0 && idx < parts.length && String(parts[idx] ?? "").trim() !== "";
         };
         const getv = (key: string) => {
           const idx = importFields.indexOf(key);
           return idx >= 0 ? String(parts[idx] ?? "") : "";
         };
         const real = (rawv: string): number | null => {
-          const v = Number(String(rawv ?? "").trim().replace(/^[¥￥]\s*/, ""));
+          const s = String(rawv ?? "").trim().replace(/^[¥￥]\s*/, "");
+          if (!s) {
+            return null; // 空格子别当 0（Number("") === 0，不拦的话进价会被清零）
+          }
+          const v = Number(s);
           return Number.isFinite(v) ? v : null;
         };
         const writes: ImportWriteOp[] = [];
@@ -379,6 +403,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
       skipped,
       bad,
       dupLines,
+      shortLines,
       setBlocked,
       displayRows,
     };
@@ -1042,6 +1067,7 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         skipped: plan.skipped,
         bad: plan.bad,
         dup: plan.dupLines,
+        shortLines: plan.shortLines,
         setBlocked: plan.setBlocked,
       };
       post({
@@ -1054,6 +1080,8 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
         bad: plan.bad,
         duplicates: plan.dupLines.length,
         duplicateLines: plan.dupLines,
+        // 列数不够：不拦，但必须让人看见（2026-11-25「进价被当成名称」）
+        shortLines: plan.shortLines,
         // ===== 套装（可整体移除）===== 让预览弹窗能把「哪几行是 T 开头、为什么没收」列出来
         setBlocked: plan.setBlocked,
         rows: plan.displayRows.slice(0, IMPORT_PREVIEW_ROW_LIMIT),
@@ -1065,10 +1093,14 @@ export function productHandlers(h: HandlerCtx): Record<string, Handler> {
           (plan.skipped ? `，将跳过 ${plan.skipped}` : "") +
           (plan.dupLines.length ? `，其中重复编号 ${plan.dupLines.length} 行已忽略` : "") +
           (plan.setBlocked.length ? `，${plan.setBlocked.length} 行 T 开头（导入不做套装）` : "") +
+          (plan.shortLines.length ? `，${plan.shortLines.length} 行列数不够（已按空值处理）` : "") +
           (plan.bad.length ? `，无法解析 ${plan.bad.length} 行` : ""),
       );
       for (const d of plan.dupLines) {
         log(`  ⚠️${d}`);
+      }
+      for (const s of plan.shortLines) {
+        log(`  ⚠️${s}`);
       }
       for (const s of plan.setBlocked) {
         log(`  ⚠️${s}`);

@@ -97,7 +97,6 @@
         '<div class="rt-paste">' +
         '<textarea id="retPaste" placeholder="把要退的条形码粘进来，一行一个：&#10;6901234567890&#10;6901234567891&#10;…" ' +
         'autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>' +
-        '<p class="rt-hint muted small">从微信 / 聊天记录里复制一批条码粘进来就行。粘完点下面开始。</p>' +
         '<div class="rt-act"><button id="retPasteBtn" class="primary" type="button">导入清单</button></div>' +
         "</div>";
       bindPaste();
@@ -128,10 +127,9 @@
       '<button id="retEditBtn" class="mini" type="button">编辑清单</button>' +
       '<button id="retClear" class="mini" type="button">清空重来</button>' +
       "</div>" +
-      '<p class="rt-hint muted small">清单 ' +
-      state.list.size +
-      " 个条码 · 扫到清单里的会<b style=\"color:var(--danger)\">红</b>住等你按「知道了」，其他绿一下自动下一个。<br>" +
-      "⚠️ 摄像头扫码要用<b>扫码地址（https）</b>打开本页；http 下打不开摄像头会给你复制的提示。</p>" +
+      // 只留一句状态（清单几件）；"红了要按知道了""要 https 才能开摄像头"这些解释都撤了 ——
+      // 真打不开摄像头时 CherysisScan.open() 自己会弹「复制扫码地址」的提示。
+      '<p class="rt-hint muted small">清单 ' + state.list.size + " 个条码</p>" +
       '<div id="retListCard" class="rt-paste" hidden></div>';
     bindScan();
   }
@@ -197,7 +195,6 @@
       '<textarea id="retPaste" placeholder="一行一个条码">' +
       esc(cur.join("\n")) +
       "</textarea>" +
-      '<p class="rt-hint muted small">直接在上面增删改，一行一个；保存后「待退」数按新清单重算（已扫的记录不清）。</p>' +
       '<div class="rt-act">' +
       '<button id="retEditSave" class="primary" type="button">保存清单</button>' +
       '<button id="retEditCancel" class="mini" type="button">取消</button>' +

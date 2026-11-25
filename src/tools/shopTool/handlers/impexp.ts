@@ -8,7 +8,7 @@ import { Handler, HandlerCtx } from "./types.js";
 import { getDB, Product } from "../db.js";
 import { net } from "../salesModel.js";
 import { fileStamp } from "../pricing.js";
-import { PRODUCT_FIELD_ORDER } from "../productFields.js";
+import { PRODUCT_FIELD_ORDER, IMPORTABLE_FIELD_ORDER } from "../productFields.js";
 import { firstImageFile, listImageFiles } from "../images.js";
 import { DEFAULT_PARAMS, WmParams, normParams, applyWatermark, MODE_LABELS } from "../../watermarkTool/engine.js";
 
@@ -75,11 +75,45 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
       });
     },
 
+    /**
+     * 手机/网页版「导入导出」屏的初始数据（2026-11-25）：可导的列、上次勾过的列、可导入的字段、
+     * 上次的导入模式。**全取服务端这份设置**（跟电脑端同一份），网页版不另存一套 ——
+     * 在电脑上勾了什么列，手机打开就是同一份。
+     */
+    ieInfo() {
+      const parseList = (raw: unknown): string[] => {
+        try {
+          const arr = JSON.parse(String(raw || "[]"));
+          return Array.isArray(arr) ? arr.map(String) : [];
+        } catch {
+          return [];
+        }
+      };
+      const expSaved = parseList(h.getSetting("export_fields"));
+      const visSaved = parseList(h.getSetting("col_visible_list"));
+      post({
+        type: "ieInfo",
+        fields: PRODUCT_FIELD_ORDER,
+        saved: expSaved.length ? expSaved : visSaved,
+        savedFrom: expSaved.length ? "export" : "visible",
+        importFields: IMPORTABLE_FIELD_ORDER,
+        importSaved: parseList(h.getSetting("import_fields")),
+        importMode: String(h.getSetting("import_mode") || "both"),
+      });
+    },
+
     async exportProducts(msg) {
-      const dir = await ctx.selectFolder("选择导出目录");
-      if (!dir) {
-        post({ type: "exportCancelled" });
-        return;
+      // 网页版（2026-11-25）：浏览器不允许「选服务器目录」，ctx.selectFolder 会直接返回空 →
+      // 前端带 inline:1 进来，跳过目录那一步，xlsx 在内存里生成完以 base64 回传，由浏览器下载
+      // （跟批量导出水印 zip 同一条路）。
+      const inline = !!msg.inline;
+      let dir = "";
+      if (!inline) {
+        dir = (await ctx.selectFolder("选择导出目录")) || "";
+        if (!dir) {
+          post({ type: "exportCancelled" });
+          return;
+        }
       }
       try {
         const all = db.getProductsWithTotals();
@@ -160,7 +194,9 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         const wmParams: WmParams | null = wmOn
           ? normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS)
           : null;
-        const outFile = path.join(dir, `商品清单_${fileStamp()}.xlsx`);
+        const outName = `商品清单_${fileStamp()}.xlsx`;
+        const outFile = dir ? path.join(dir, outName) : outName;
+        let outBuf: Buffer = Buffer.alloc(0);
         if (withImages) {
           const imageDir = h.imageDir();
           const stIdx = cols.findIndex((c) => c.key === "status");
@@ -298,7 +334,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             );
           }
           const raw = (await wb.xlsx.writeBuffer()) as unknown as Uint8Array;
-          await fs.promises.writeFile(outFile, raw);
+          outBuf = Buffer.from(raw);
         } else {
           const aoa: any[][] = [cols.map((c) => c.label)];
           for (const p of list) {
@@ -307,11 +343,29 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
           const ws = XLSX.utils.aoa_to_sheet(aoa);
           const wb = XLSX.utils.book_new();
           XLSX.utils.book_append_sheet(wb, ws, "商品清单");
-          await fs.promises.writeFile(
-            outFile,
-            XLSX.write(wb, { bookType: "xlsx", type: "buffer" }),
-          );
+          outBuf = XLSX.write(wb, { bookType: "xlsx", type: "buffer" }) as Buffer;
         }
+        // 网页版：不落盘，直接回传（浏览器那头 a[download]）
+        if (inline) {
+          // 通道是一条 SSE 消息，几十 MB 的 base64 会把整条流拖死：超 40MB 就让他回电脑上导
+          if (outBuf.length > 40 * 1024 * 1024) {
+            throw new Error(
+              `这一份 ${Math.round(outBuf.length / 1048576)}MB，超过网页版 40MB 上限：少勾点图、缩小范围，或回电脑上导`,
+            );
+          }
+          log(
+            `✅商品清单已导出（${list.length}条${withImages ? "，含图" : ""}）：${outName}（${Math.round(outBuf.length / 1024)}KB，浏览器下载）`,
+          );
+          post({
+            type: "exportFile",
+            b64: outBuf.toString("base64"),
+            name: outName,
+            count: list.length,
+            withImages: withImages ? 1 : 0,
+          });
+          return;
+        }
+        await fs.promises.writeFile(outFile, outBuf);
         log(`✅商品清单已导出（${list.length}条${withImages ? "，含图" : ""}）：${outFile}`);
         post({
           type: "exportDone",

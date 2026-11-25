@@ -94,7 +94,9 @@
     var plan = v === "plan";
     var groups = $("liveGroups");
     var sub = document.querySelector("#screen-live .lv-sub");
-    var addbar = document.querySelector("#screen-live .lv-addbar");
+    // 2026-11-25 晚：底栏撤了，排品视图那颗「加一组」变成右下角悬浮圆钮（.lv-fab），
+    // 切到点单视图也得一起藏（不然它浮在点单列表上，点一下就凭空多一组）
+    var addbar = document.querySelector("#screen-live .lv-fab");
     var orderView = $("loView");
     // ⚙ 现在两个视图都常驻（老板 2026-11-17 晚定的）：
     //   排品表那边 = live.js 装的「生成设置」弹层；点单这边 = 清空所有点单（见 bind 里的分发）。

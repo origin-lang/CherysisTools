@@ -3,7 +3,8 @@
    想整体摘掉这个功能：删本文件 + toolkit.js + retcheck 的文件们 + index.html 里
    #screen-tools / #screen-retcheck 两屏 / 底部 #tabTools 那格 / 对应 css 与 script 引入。 */
 
-/* 工具卡片：一张工具一行（图标 + 名字 + 一句话说明 + 右箭头），点整张进 */
+/* 工具卡片：一张工具一行（图标 + 名字 + 右箭头），点整张进。
+   2026-11-25 晚老板：「注释没必要，简洁一点」→ 去掉那句说明，卡片跟着收矮一档 */
 .tool-card {
   display: flex;
   align-items: center;
@@ -11,7 +12,7 @@
   width: 100%;
   box-sizing: border-box;
   margin-top: 10px;
-  padding: 14px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
@@ -25,8 +26,8 @@
 }
 .tool-card .tc-ic {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -42,12 +43,6 @@
   font-size: 15px;
   font-weight: 600;
   color: var(--fg);
-}
-.tool-card .tc-desc {
-  font-size: 12px;
-  color: var(--muted);
-  margin-top: 2px;
-  line-height: 1.4;
 }
 .tool-card .tc-go {
   flex: none;

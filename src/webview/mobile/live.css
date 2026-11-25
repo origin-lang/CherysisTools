@@ -195,36 +195,44 @@
   line-height: 1.8;
 }
 
-/* ---------- 二、底栏上方那条「＋ 加一组 / 全部生成」 ----------
-   ⚠️ 得浮在底部 tab 栏**上面**（读 --tabbar，跟 .p-addbar 同一套路）；
-   挂进列表里的话，排到第三组时它早被滚出去了。
-   ⚠️ 2026-10-17 晚改成两颗并排（老板挑的 A 档）：
-      「加一组」让出一部分宽度给「全部生成 ▾」。老板的取舍是"两边都给"，
-      所以别再回到"一颗通栏、另一颗塞进哪里"的老样子。 */
-.lv-addbar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom));
-  z-index: 5;
+/* ---------- 二、「＋ 加一组」= 右下角悬浮圆钮（2026-11-25 晚）----------
+   老板原话：「加一组能不能右下角显示一个 + 号那种，悬浮，而不是采取一行的显示」。
+   原来那条 fixed 的 .lv-addbar 整条撤了（两颗按钮：加组搬这儿、生成长图搬进 ⚙）。
+   ⚠️ 用 absolute 不用 fixed：本屏在手机上是普通 .screen，在宽屏（≥820px）是 fixed 抽屉，
+      absolute 两种情形都跟着本屏走，fixed 会在抽屉外面乱飘。
+   ⚠️ bottom 用 --tabbar + 安全区：手机上浮在页签栏上面；宽屏抽屉里页签栏不铺到抽屉底下，
+      那条 media query 把它拉回贴着抽屉底（见文件末尾的 820px 段）。 */
+#screen-live {
+  position: relative;
+}
+.lv-fab {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 14px);
+  z-index: 6;
   display: flex;
-  gap: 8px;
-  padding: 8px var(--pad);
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  min-height: 0;
+  padding: 0;
+  color: #fff;
+  background: var(--brand);
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(35, 168, 132, 0.35);
 }
-.lv-addbar button {
-  flex: 1 1 0;
-  min-width: 0;
-  white-space: nowrap;
+.lv-fab svg {
+  width: 26px;
+  height: 26px;
 }
-/* 生成是"第二重要"的那颗：给个固定宽度，别跟着「加一组」一起被拉长 */
-.lv-addbar #liveGenLong {
-  flex: 0 0 44%;
+.lv-fab:active {
+  transform: scale(0.95);
 }
-/* 内容区要给这条浮动条让出高度，否则最后一行永远被它压住 */
+/* 内容区还是留一点底：最后一组滚到底时，右下角那颗圆钮别压住它 */
 #screen-live .content {
-  padding-bottom: 64px;
+  padding-bottom: 76px;
 }
 /* 提示 + 「成品」入口同一行：提示平时是空的，入口贴最右，不额外占高度 */
 .lv-sub {
@@ -430,4 +438,18 @@
   font-size: 14px;
   background: #fff;
   border-color: #fff;
+}
+
+/* 宽屏（≥820px）：本屏是右侧抽屉，页签栏不铺到抽屉底下 —— 圆钮不用再让 --tabbar，
+   贴着抽屉底留一点缝就行（跟 #screen-detail .detaildock 同一口径）。
+   ⚠️ 上面那条 #screen-live{position:relative} 是给手机版定位圆钮用的，但本文件在 style.css
+      之后加载，会把抽屉模式的 position:fixed 盖掉 —— 抽屉会整个消失（第一版就栽在这），
+      所以这里必须把 fixed 写回来。 */
+@media (min-width: 820px) {
+  #screen-live {
+    position: fixed;
+  }
+  .lv-fab {
+    bottom: calc(14px + env(safe-area-inset-bottom));
+  }
 }

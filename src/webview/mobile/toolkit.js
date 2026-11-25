@@ -22,14 +22,12 @@
    * 工具注册表：这里加一行，#toolList 里就多一张卡。
    * screen 是功能自己 registerScreen 过的屏幕 id —— 点卡片就切过去。
    */
+  // 2026-11-25 晚老板：卡片不要描述小字，名字也短一点（"导出商品就行，注释没必要"）
   var TOOLS = [
-    {
-      id: "retcheck",
-      icon: "📦",
-      name: "退货核对",
-      desc: "粘一批要退的条码，连续扫：红的挑出来，绿的下一个",
-      screen: "screen-retcheck",
-    },
+    { id: "retcheck", icon: "📦", name: "退货核对", screen: "screen-retcheck" },
+    // 导入排导出上面（2026-11-25 晚老板）：常干的是把表格灌进来，导出是偶尔。
+    { id: "import", icon: "📥", name: "导入商品", screen: "screen-import" },
+    { id: "export", icon: "📤", name: "导出商品", screen: "screen-export" },
   ];
 
   function render() {
@@ -48,9 +46,6 @@
         '<span class="tc-main">' +
         '<span class="tc-name">' +
         esc(t.name) +
-        "</span>" +
-        '<span class="tc-desc">' +
-        esc(t.desc) +
         "</span>" +
         "</span>" +
         '<span class="tc-go">›</span>' +
@@ -72,6 +67,18 @@
 
   // 本屏归底部「工具」那格亮
   API.registerScreen("screen-tools", "tabTools");
+
+  /**
+   * 工具子屏顶栏那颗「‹ 工具」（2026-11-25 老板）：
+   * 进到导出/导入/退货核对之后，只有底部「工具」格能回去，点错一张卡就得重来一遍。
+   * 按钮是静态 HTML 里的 data-back-tools，绑定放在这儿 —— 工具页的主人负责工具页的进出口，
+   * 各个功能文件不用各自记一条"回哪儿"。
+   */
+  document.querySelectorAll("[data-back-tools]").forEach(function (b) {
+    b.onclick = function () {
+      API.show("screen-tools");
+    };
+  });
 
   var tab = $("tabTools");
   if (tab) {

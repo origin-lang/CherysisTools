@@ -265,7 +265,8 @@
 .lv-groups[hidden] {
   display: none;
 }
-.lv-addbar[hidden] {
+/* 排品视图那颗「加一组」圆钮（2026-11-25 晚取代 .lv-addbar）：切到点单视图要藏 */
+.lv-fab[hidden] {
   display: none;
 }
 #screen-live .lv-sub[hidden] {
