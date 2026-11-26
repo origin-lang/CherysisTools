@@ -4512,6 +4512,10 @@
       exportWmCodes([p.code]);
       return;
     }
+    if (act === "wmSq") {
+      exportWmCodes([p.code], true);
+      return;
+    }
     if (act === "bCopyRows") {
       var ids = [];
       for (var i = 0; i < ps.length; i++) {
@@ -4526,6 +4530,11 @@
     }
     if (act === "bWm") {
       exportWmCodes(selCodes());
+      return;
+    }
+    if (act === "bWmSq") {
+      exportWmCodes(selCodes(), true);
+      return;
     }
   }
   function openCtxMenu(x, y, id, col) {
@@ -4557,6 +4566,8 @@
     }
     items.push({ act: "copyName", label: "复制完整名称" });
     items.push({ act: "wm", label: "导出水印" });
+    // 导出水印 1:1（2026-11-26 老板加）：同一条链路带 square，文件名 *_水印方.jpg
+    items.push({ act: "wmSq", label: "导出水印 1:1" });
     m.innerHTML = items.map(ctxItemHtml).join("");
     m.hidden = false;
     // 先量出来再定位：贴边时往里收，别跑到屏幕外
@@ -4580,6 +4591,7 @@
       { act: "bCopyRows", label: "批量复制整行" },
       { act: "bCopyNames", label: "批量复制完整名称" },
       { act: "bWm", label: "批量导出水印" },
+      { act: "bWmSq", label: "批量导出水印 1:1" },
     ]
       .map(ctxItemHtml)
       .join("");
@@ -4597,13 +4609,13 @@
   }
 
   /** 导出水印（单款/批量共用）：后端打成一个 zip 回来，一次下载一个包（不弹文件夹框） */
-  function exportWmCodes(codes) {
+  function exportWmCodes(codes, square) {
     if (!codes || !codes.length) {
       toast("先勾选商品");
       return;
     }
     toast("生成水印包中…（" + codes.length + " 款，图多要等几秒）");
-    invoke("watermarkImagesZip", { codes: codes })
+    invoke("watermarkImagesZip", { codes: codes, square: square === true })
       .then(function (j) {
         var m = null;
         var ps = (j && j.posts) || [];

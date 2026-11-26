@@ -240,15 +240,32 @@ export async function applyWatermark(
   p: WmParams,
   fmt: "follow" | "png" | "jpeg",
   srcExt: string,
-  opts?: { sizeScale?: number; jpegQuality?: number },
+  opts?: { sizeScale?: number; jpegQuality?: number; square?: boolean },
 ): Promise<{ buf: Buffer; ext: string }> {
   const meta = await sharp(src, { limitInputPixels: false }).metadata();
   // orientation 5~8 = 旋转 90°/270°，摆正后宽高互换 —— 水印层必须按摆正后的尺寸算
   const turned = !!meta.orientation && meta.orientation >= 5;
-  const w = turned ? meta.height || 0 : meta.width || 0;
-  const h = turned ? meta.width || 0 : meta.height || 0;
+  let w = turned ? meta.height || 0 : meta.width || 0;
+  let h = turned ? meta.width || 0 : meta.height || 0;
   if (!w || !h) {
     throw new Error("读不到图片尺寸");
+  }
+  // square（2026-11-26 老板「导出水印 1:1」）：短边居中裁一刀，**只裁不缩**保持原分辨率，
+  // 先按 EXIF 摆正再裁（跟表格导出同款刀法）。必须**先裁再算水印**：
+  // ① 顺序对齐表格导出的「摆正 → 1:1 → 印水印」，水印不会被裁掉半边；
+  // ② 水印大小按裁完的图宽自适应，不然方图上的水印跟原比例图对不上。
+  // 已经是正方形的不动它（省一次重编码）。
+  let srcBuf = src;
+  if (opts && opts.square && w !== h) {
+    const side = Math.min(w, h);
+    const left = Math.floor((w - side) / 2);
+    const top = Math.floor((h - side) / 2);
+    srcBuf = await sharp(srcBuf, { limitInputPixels: false })
+      .rotate()
+      .extract({ left, top, width: side, height: side })
+      .toBuffer();
+    w = side;
+    h = side;
   }
   // 尺寸自适应：参数以 1200px 宽参考图标定，按图宽等比缩放（图大整体放大、图小整体缩小），
   // 所有图上的水印视觉一致 —— 字号/单元/间距/图标/边距一起缩
@@ -265,7 +282,7 @@ export async function applyWatermark(
   };
 
   // 1) 摆正 + 转 RGBA raw（一次解码，后面全在内存里做）
-  const raw = await sharp(src, { limitInputPixels: false })
+  const raw = await sharp(srcBuf, { limitInputPixels: false })
     .rotate()
     .ensureAlpha()
     .raw()

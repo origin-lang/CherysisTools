@@ -1522,7 +1522,7 @@ let gateCases = 0;
       "inline 为真时必须整块跳过目录选择/确认（否则手机上还得弹一个选不了的框）",
     );
     ck(
-      /renderLiveGridBuffer\(cells, g, labelMode\)/.test(g),
+      /renderLiveGridBuffer\(cells, g, labelMode, true\)/.test(g),
       "inline 出九宫格要走 renderLiveGridBuffer（内存里出，别落盘）",
     );
     ck(/type: "liveInlineImage"/.test(g), "生成完要发 liveInlineImage 回手机：否则界面上什么都没有");

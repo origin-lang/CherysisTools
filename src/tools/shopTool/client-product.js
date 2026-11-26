@@ -1864,6 +1864,8 @@ function batchOpsItems(opts) {
     { sep: true },
     // 导出水印图片（2026-11-23）：勾选的商品 → 选文件夹 → 每款全部卖家图打水印平铺进去
     { label: "导出水印图片", run: batchExportWmImages },
+    // 导出水印 1:1（2026-11-26 老板加）：同一条链路带 square，文件名 *_水印方.jpg
+    { label: "导出水印 1:1", run: batchExportWmImagesSq },
     { sep: true },
     { label: "清空图片文件夹", danger: true, run: batchClearImages },
     { label: "删除", danger: true, run: batchDelete },
@@ -2020,6 +2022,20 @@ function batchExportWmImages() {
     return;
   }
   post({ type: "exportWmImages", codes });
+}
+
+// 批量导出水印 1:1（2026-11-26）：跟导出水印图片同一条链路，square=true ——
+// 短边居中裁成方图再印水印，文件名 = 编号_水印方.jpg / 编号_水印方2.jpg。
+function batchExportWmImagesSq() {
+  const codes = [...state.selectedProducts]
+    .map((id) => state.products.find((p) => p.id === id))
+    .filter(Boolean)
+    .map((p) => p.code);
+  if (!codes.length) {
+    toast("先勾选商品");
+    return;
+  }
+  post({ type: "exportWmImages", codes, square: true });
 }
 
 // 批量清空图片。传的是编号而不是 id：图片夹就是按编号命名的（{图片根}/{编号}），

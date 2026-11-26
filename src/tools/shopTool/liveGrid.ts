@@ -159,6 +159,10 @@ async function buildLiveGroupJpeg(
   tileH: number,
   labelMode: "num" | "code" | "both" | "none",
   quality: number,
+  // withHead（2026-11-26 老板拍板丙）：顶部加一条组号带（第 N 组 + 序号范围），
+  // 跟长图每组那条一模一样 —— 一张商品图都不遮。长图自己画带（拼的时候在上方留了 head），
+  // 走默认 false 不动；只有「生成这组」的单组图传 true。
+  opts?: { withHead?: boolean },
 ): Promise<Buffer> {
   // 先把 9 张图**并发**读出来（读是唯一的大头：共享盘上单张要等几秒），顺序靠下标保住；
   // 拼图层是内存操作，仍旧按格子顺序走。
@@ -178,6 +182,9 @@ async function buildLiveGroupJpeg(
     );
   });
   const layers: Parameters<sharp.Sharp["composite"]>[0] = [];
+  // 组号带高度：比例抄长图那套（head≈tileH*14%，下限 40）
+  const head = Math.max(40, Math.round(tileH * 0.14));
+  const offY = opts && opts.withHead ? head : 0;
   const startNum = (groupNo - 1) * 9 + 1;
   for (let idx = 0; idx < 9; idx++) {
     const col = idx % 3;
@@ -189,7 +196,7 @@ async function buildLiveGroupJpeg(
     layers.push({
       input,
       left: col * tileW,
-      top: row * tileH,
+      top: row * tileH + offY,
     });
     if (labelMode !== "none" && cell?.code) {
       const num = `${startNum + idx}号`;
@@ -197,14 +204,33 @@ async function buildLiveGroupJpeg(
       layers.push({
         input: Buffer.from(labelSvg(tileW, tileH, text), "utf-8"),
         left: col * tileW,
-        top: row * tileH,
+        top: row * tileH + offY,
       });
     }
+  }
+  // 组号带：白底浅灰条 + 左「第 N 组」右「X号 – Y号」，比例抄长图那套（head≈tileH*14%，下限 40）
+  if (offY) {
+    const headFs = Math.max(14, Math.round(head * 0.34));
+    const subFs = Math.max(11, Math.round(head * 0.26));
+    const W = tileW * 3;
+    layers.unshift({
+      input: Buffer.from(
+        `<svg width="${W}" height="${head}" xmlns="http://www.w3.org/2000/svg">
+        <rect x="0" y="0" width="${W}" height="${head}" fill="#fafbfc"/>
+        <rect x="0" y="${head - 1}" width="${W}" height="1" fill="#e3e6ea"/>
+        <text x="${Math.round(head * 0.28)}" y="${Math.round(head * 0.68)}" font-family="'Microsoft YaHei','Segoe UI',sans-serif" font-size="${headFs}" fill="#1f2329">第 ${groupNo} 组</text>
+        <text x="${W - Math.round(head * 0.28)}" y="${Math.round(head * 0.68)}" text-anchor="end" font-family="'Microsoft YaHei','Segoe UI',sans-serif" font-size="${subFs}" fill="#8a9099">${startNum}号 – ${startNum + 8}号</text>
+        </svg>`,
+        "utf-8",
+      ),
+      left: 0,
+      top: 0,
+    });
   }
   return await sharp({
     create: {
       width: tileW * 3,
-      height: tileH * 3,
+      height: tileH * 3 + offY,
       channels: 3,
       background: { r: 255, g: 255, b: 255 },
     },
@@ -222,8 +248,9 @@ export async function renderLiveGrid(
   outDir: string,
   groupNo: number,
   labelMode: "num" | "code" | "both" | "none" = "num",
+  withHead = false,
 ): Promise<string> {
-  const buf = await renderLiveGridBuffer(cells, groupNo, labelMode);
+  const buf = await renderLiveGridBuffer(cells, groupNo, labelMode, withHead);
   const startNum = (groupNo - 1) * 9 + 1;
   const endNum = startNum + 8;
   const outFile = path.join(outDir, `${startNum}号-${endNum}号_${localStamp()}.jpg`);
@@ -241,9 +268,10 @@ export async function renderLiveGridBuffer(
   cells: Array<{ code: string; img: string | null }>,
   groupNo: number,
   labelMode: "num" | "code" | "both" | "none" = "num",
+  withHead = false,
 ): Promise<Buffer> {
   const { w: tileW, h: tileH } = await probeTileSize(cells, 1024, 256);
-  return buildLiveGroupJpeg(cells, groupNo, tileW, tileH, labelMode, 95);
+  return buildLiveGroupJpeg(cells, groupNo, tileW, tileH, labelMode, 95, { withHead });
 }
 
 /**

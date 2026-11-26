@@ -671,11 +671,11 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
           gridStatus("running", { group: g, done: i, total: groupNos.length });
           try {
             if (inline) {
-              const buf = await renderLiveGridBuffer(cells, g, labelMode);
+              const buf = await renderLiveGridBuffer(cells, g, labelMode, true);
               const startNum = (g - 1) * 9 + 1;
               shots.push({ file: `${startNum}号-${startNum + 8}号_${localStamp()}.jpg`, buf, group: g });
             } else {
-              files.push(await renderLiveGrid(cells, outDir, g, labelMode));
+              files.push(await renderLiveGrid(cells, outDir, g, labelMode, true));
             }
             gridStatus("running", { group: g, done: i + 1, total: groupNos.length, ok: true });
           } catch (err: any) {

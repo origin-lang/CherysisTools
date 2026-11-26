@@ -592,6 +592,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
           log("‼未设置图片目录，导不出图");
           return;
         }
+        const square = msg.square === true;
         const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
         let done = 0;
         let fail = 0;
@@ -607,13 +608,16 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             try {
               const fp = path.join(folder, name);
               const buf = await fs.promises.readFile(fp);
-              const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp));
-              const base = idx === 1 ? `${code}_水印.${r.ext}` : `${code}_水印${idx}.${r.ext}`;
+              const stem = square ? `${code}_水印方` : `${code}_水印`;
+              const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp), {
+                square,
+              });
+              const base = idx === 1 ? `${stem}.${r.ext}` : `${stem}${idx}.${r.ext}`;
               // 同一文件夹里已经有同名（比如导过一次）就排 -2/-3，绝不覆盖
               let target = path.join(dir, base);
               let n = 2;
               while (fs.existsSync(target)) {
-                target = path.join(dir, `${code}_水印-${n}.${r.ext}`);
+                target = path.join(dir, `${stem}-${n}.${r.ext}`);
                 n++;
               }
               await fs.promises.writeFile(target, r.buf);
@@ -661,6 +665,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
           post({ type: "toast", text: "没设置图片目录，导不出水印图", bad: true });
           return;
         }
+        const square = msg.square === true;
         const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
         const entries: { name: string; data: Buffer }[] = [];
         let total = 0;
@@ -678,10 +683,12 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             const r = await applyWatermark(buf, wmParams, "follow", path.extname(f), {
               sizeScale: WM_TABLE_SCALE,
               jpegQuality: 92,
+              square,
             });
-            // 命名同电脑端导出：第 1 张 = 编号_水印.jpg，之后 编号_水印2.jpg…
+            // 命名同电脑端导出：第 1 张 = 编号_水印.jpg（1:1 版 = 编号_水印方.jpg），之后 …2.jpg…
+            const stem = square ? `${code}_水印方` : `${code}_水印`;
             entries.push({
-              name: idx === 1 ? `${code}_水印.${r.ext}` : `${code}_水印${idx}.${r.ext}`,
+              name: idx === 1 ? `${stem}.${r.ext}` : `${stem}${idx}.${r.ext}`,
               data: r.buf,
             });
             total += r.buf.length;
@@ -702,7 +709,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         post({
           type: "wmZip",
           b64: zip.toString("base64"),
-          name: `水印图片_${codes.length}款.zip`,
+          name: square ? `水印方图_${codes.length}款.zip` : `水印图片_${codes.length}款.zip`,
           count: entries.length,
         });
         log(`✅水印包已生成：${entries.length} 张 / ${codes.length} 款 / ${Math.round(zip.length / 1048576)}MB`);
