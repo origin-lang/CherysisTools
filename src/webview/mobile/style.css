@@ -1185,11 +1185,7 @@ textarea {
   padding-left: 8px;
   padding-right: 8px;
 }
-/* 翻页条：跟着按钮一起收 */
-.pager {
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
+/* 翻页条的位置/外观都收进下面 .pager 那一段（跳页胶囊悬浮，2026-11-26）。 */
 /* 搜索行的下拉、筛选面板里的 chip：与输入框同高（它们和输入框同排/同组） */
 #screen-list .scope,
 #screen-list .chip {
@@ -1423,17 +1419,23 @@ input.inline.wide {
   font-weight: 700;
 }
 
-/* 分页条：固定在列表下方，不跟着内容滚。
-   2026-11-25 收成一颗：上一页/下一页搬去两侧悬浮圆钮（.pgfab，见下面那段），
-   底栏只留中间那颗跳页胶囊（.pj），居中摆。 */
+/* 跳页胶囊：2026-11-26 老板「胶囊也要悬浮」——底栏一整条（灰底+上边框）整个撤掉，
+   胶囊自己悬在底部中间、浮在内容上；两侧 .pgfab 圆钮同区。
+   ⚠️ absolute 锚在 #screen-list（relative）：宽屏抽屉打开时跟着列表让位，不钻抽屉底下。
+   ≤1 页 hidden = 胶囊跟圆钮一起藏（.pager[hidden]{display:none} 还钉着）。 */
 .pager {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--gap);
-  padding: 10px var(--pad);
-  background: var(--card);
-  border-top: 1px solid var(--line);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  z-index: 6;
 }
 /* ⚠️ 这条不能省：`.pager` 自己是 display:flex，浏览器给 [hidden] 的那条 display:none
    权重比它低 —— 少了这条，≤1 页时 renderPager 设了 hidden 也照样显示一整条空的分页条 */

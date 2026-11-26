@@ -677,6 +677,11 @@ if (!renderFilterFn || !refreshGroupsFn) {
       "style.css 里缺 .pgfab[hidden]{display:none}：.pgfab 自己是 display:flex，≤1 页时藏不掉",
     );
   }
+  if (!/\.pager\s*\{[^}]*position:\s*absolute/.test(css)) {
+    fails.push(
+      "style.css 里 .pager 不是悬浮（position:absolute）：底栏一整条（灰底+上边框）又回来了",
+    );
+  }
   if (!/\.pager\s*\{[^}]*justify-content:\s*center/.test(css)) {
     fails.push(
       "style.css 里 .pager 不是居中（justify-content:center）：底栏只剩一颗跳页胶囊，居左会歪",
