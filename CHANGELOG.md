@@ -4,6 +4,12 @@ All notable changes to the "cherysis-tools" extension will be documented in this
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.65] - 2026-11-26
+
+### 批量导出水印 1:1 + 直播单组图印组号
+
+- **批量操作新增「导出水印 1:1」**（工具栏「批量操作 ▾」和列表右键「批量操作」子菜单都有；手机端右键菜单/批量子菜单同步新增）：跟导出水印图片同一条链路，先按原分辨率把图**短边居中裁成方图**（只裁不缩、先按 EXIF 摆正、已是正方形的不动），再印水印（水印大小按裁完的图宽自适应）；文件名 `编号_水印方.jpg`（多图 `_水印方2.jpg`，重名自动排 -2/-3 绝不覆盖），手机端 zip 叫 `水印方图_N款.zip`。
+- **直播排品「生成这组」的九宫格顶部加组号带**：左「第 N 组」、右「X号 – Y号」，浅灰底 —— 跟长图/HTML 样品每组那条一模一样，一张商品图都不遮；长图不受影响（不会出现双条）。
 ## [0.0.64] - 2026-11-26
 
 ### 手机端：翻页条彻底悬浮化
