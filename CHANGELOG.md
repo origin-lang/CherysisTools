@@ -4,6 +4,12 @@ All notable changes to the "cherysis-tools" extension will be documented in this
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.0.64] - 2026-11-26
+
+### 手机端：翻页条彻底悬浮化
+
+- **底栏一整条撤掉**：「N/M 页」跳页胶囊改成悬浮在底部中间（浮在内容上方、贴近底部 tab 栏），跟两侧的绿色翻页圆钮同一个区域；原来那颗胶囊占的整条灰底栏不再占屏幕，列表能多露一行。
+- 行为不变：点胶囊跳任意页、两侧圆钮翻页并回顶部；筛到只剩 1 页时胶囊和圆钮一起藏；宽屏抽屉打开时胶囊跟着列表让位。
 ## [0.0.63] - 2026-11-25
 
 ### 手机端一大批：工具箱重做 + 翻页悬浮圆钮
