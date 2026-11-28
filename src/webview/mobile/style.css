@@ -205,6 +205,32 @@ textarea {
   flex: 2 1 120px;
   min-width: 120px;
 }
+/* 搜索框包裹层：relative 给右上角的清空 ✕ 定位。q 的显隐切换（applyScope）搬到这一层 ——
+   q 收起来的时候整层收，不留个空壳占位。 */
+.q-wrap {
+  position: relative;
+}
+.q-wrap #q {
+  padding-right: 34px; /* 给 ✕ 让位，文字别压在按钮底下 */
+}
+/* ✕ 一键清空：自己画（type=search 的原生 ✕ 各端不一致）。全局 button{min-height:var(--tap)}
+   会把它顶大 —— min-height:0 必须带上，这是老规矩。显隐靠 .topbar [hidden] 的全局保险。 */
+.q-wipe {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 22px;
+}
 /* hidden 要真的收起来。input/select 靠 [hidden] 的默认样式就能收，
    但这条**不能删**：它是这个行里"显隐"的唯一保险 —— 哪天又往顶栏塞一个 display:flex
    的块（原来那排圆片就是），光靠 [hidden] 是盖不住 flex 的（那正是当初加它的原因）。 */
@@ -270,6 +296,23 @@ textarea {
 .stab.ghost:disabled {
   cursor: default;
   opacity: 0.65;
+}
+/* 「✕ 取消勾选(N)」（2026-11-28）：subtabs 行最右，勾了 ≥1 才显示（.show）。
+   ⚠️ 默认态必须是 display:none —— 不能靠 [hidden]，全局 button 自带 display 盖不住（老坑）。 */
+.subtabs .clrsel {
+  display: none;
+  flex: none;
+  min-height: 30px; /* 跟 .stab 一档，别把那行撑高 */
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(35, 168, 132, 0.12);
+  color: var(--brand);
+  font-size: 12.5px;
+}
+.subtabs .clrsel.show {
+  display: inline-flex;
+  align-items: center;
 }
 /* 品类/等级原先是"搜索行里的一排圆片"（.scopechips + 矮一圈的 .chip），
    2026-10-12 按商家要求撤了 —— 圆圈只留在筛选面板里（那边要多选），搜索行统一成下拉。
@@ -1709,6 +1752,74 @@ input.bad {
   text-align: center;
   cursor: pointer;
 }
+/* 状态列（2026-11-28 老板：整列撤掉）——操作列里已有上架/下架按钮（胶囊颜色即状态），
+   两处都能切嫌重复、两处都占宽。手机窄屏也撤：操作列现在全宽都显示（老板要手机跟电脑看齐）。 */
+.tbl .stcol {
+  display: none;
+}
+/* 操作列（上架/下架 + 转B）：2026-11-28 起手机窄屏也显示（老板：「我想和电脑浏览器那边」一样），
+   窄屏上表格走 .tblwrap 的横向滚动。 */
+.tbl .opcol {
+  width: 108px;
+  text-align: center;
+  padding: 4px 2px;
+  white-space: nowrap;
+}
+.tbl .opcol button + button {
+  margin-left: 4px;
+}
+.tbl .tobBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(35, 168, 132, 0.12);
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* 旋转图标跟随文字色（深色模式自动适配），别在 svg 上写死 fill */
+.tbl .tobBtn .tobIco {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+.tbl .tobBtn .tobIco path {
+  stroke: currentColor;
+}
+.tbl .tobBtn:hover {
+  background: rgba(35, 168, 132, 0.22);
+}
+/* 操作列「上架/下架」：浅底胶囊，跟状态胶囊 .stpill 同一家族（在售绿 / 已下架灰），无边框 */
+.tbl .opStatusBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(35, 168, 132, 0.12);
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tbl .opStatusBtn.off {
+  background: var(--soft);
+  color: var(--muted);
+}
+.tbl .opStatusBtn:hover {
+  background: rgba(35, 168, 132, 0.22);
+}
+.tbl .opStatusBtn.off:hover {
+  background: var(--grid);
+}
 .tbl .selbox {
   display: inline-block;
   width: 16px;
@@ -1808,6 +1919,10 @@ tr.sel > td {
 .ctxi.dis {
   color: var(--muted);
   cursor: default;
+}
+/* 批量删除：危险操作用红字，跟普通项一眼分开 */
+.ctxi.danger {
+  color: var(--danger);
 }
 .ctxsep {
   height: 1px;
@@ -2076,6 +2191,12 @@ td .inline-ed {
   background: transparent;
   color: var(--brand);
   font-size: 12px;
+}
+/* 编号框的 ✕（清空编号）：同款裸文字钮，灰一点、别抢「下一个空号」的戏 */
+.nwipe {
+  color: var(--muted);
+  padding: 2px 6px 2px 8px;
+  font-size: 14px;
 }
 /* 子商品那一行的「添加」+「＋」 */
 .nbtn {
@@ -3287,4 +3408,44 @@ img.ncp-thumb[hidden] {
     left: auto;
     width: var(--drawer);
   }
+}
+
+/* ===== 「＋」新建：锚在按钮正下方的小菜单（2026-11-28 老板改版，替代底部大板子） =====
+   位置由 openKindSheet 每次打开时按 #btnNew 实况算（fixed 定位，右对齐按钮）；
+   没有遮罩层，点外面就收（app.js 的 pointerdown 监听管）。 */
+.nk-menu {
+  position: fixed;
+  z-index: 58; /* 跟 sheet 一档：压得住页面内容，让给日志面板(60)和 toast(70) */
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  padding: 6px;
+  background: var(--card);
+  border: 0.5px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+}
+.nk-menu.show {
+  display: flex;
+}
+.nk-mi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  text-align: left;
+}
+.nk-mi:active {
+  background: var(--soft);
+}
+.nk-mi-s {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--muted);
 }

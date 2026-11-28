@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as XLSX from "xlsx";
 import { Handler, HandlerCtx } from "./types.js";
@@ -255,6 +257,32 @@ function genTimestamp(): string {
     .slice(0, 19);
 }
 
+/** 统计结果 → 导出表格内容（落盘版和网页版 base64 共用同一份口径） */
+function buildStatAoa(rows: any[]): (string | number)[][] {
+  const aoa: (string | number)[][] = [["编号", "订单名称", "数量", "状态"]];
+  let sum = 0;
+  for (const r of rows) {
+    // 多种写法全部带上（" / " 连接），落库留痕
+    const names = (r.names || []).length > 1 ? r.names.join(" / ") : r.orderName || "";
+    aoa.push([
+      r.code || "（无编号）",
+      names,
+      Math.floor(Number(r.count) || 0),
+      r.code ? (r.known ? (r.onSale ? "在售" : "已下架") : "库里没有") : "无编号",
+    ]);
+    sum += Math.floor(Number(r.count) || 0);
+  }
+  aoa.push(["合计", "", sum, `${rows.length} 个品项`]);
+  return aoa;
+}
+
+function statWorkbook(rows: any[]): XLSX.WorkBook {
+  const ws = XLSX.utils.aoa_to_sheet(buildStatAoa(rows));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "订单品项统计");
+  return wb;
+}
+
 export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
   const { log, post, ctx, db } = h;
 
@@ -291,20 +319,6 @@ export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
       log(`❌读不了订单文件：${err.message}`);
       return null;
     }
-  }
-
-  function statusOf(r: {
-    code: string;
-    known: boolean;
-    onSale: boolean;
-  }): string {
-    if (!r.code) {
-      return "无编号";
-    }
-    if (!r.known) {
-      return "库里没有";
-    }
-    return r.onSale ? "在售" : "已下架";
   }
 
   return {
@@ -467,25 +481,93 @@ export function orderStatHandlers(h: HandlerCtx): Record<string, Handler> {
       }
       const outFile = path.join(dir, `订单品项统计_${genTimestamp()}.xlsx`);
       try {
-        const aoa: (string | number)[][] = [["编号", "订单名称", "数量", "状态"]];
-        let sum = 0;
-        for (const r of rows) {
-          // 多种写法全部带上（" / " 连接），落库留痕
-          const names = (r.names || []).length > 1 ? r.names.join(" / ") : r.orderName || "";
-          aoa.push([
-            r.code || "（无编号）",
-            names,
-            Math.floor(Number(r.count) || 0),
-            statusOf(r),
-          ]);
-          sum += Math.floor(Number(r.count) || 0);
-        }
-        aoa.push(["合计", "", sum, `${rows.length} 个品项`]);
-        const ws = XLSX.utils.aoa_to_sheet(aoa);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "订单品项统计");
+        const wb = statWorkbook(rows);
         XLSX.writeFile(wb, outFile);
         log(`✅订单品项统计已导出：${outFile}`);
+      } catch (err: any) {
+        log(`❌导出Excel异常：${err.message}`);
+      }
+    },
+
+    /**
+     * 网页版选文件（2026-11-27）：浏览器把订单 Excel 读成 base64 传上来，
+     * 这里落一个临时文件再走 readSheet —— 之后 orderStatRun 拿 path 重读，
+     * 「每次都重读文件」的口径对网页版同样成立（刚重新导出过的表再点统计就是新的）。
+     * ⚠️ 只落 os.tmpdir() 的临时文件，不碰库 —— 所以不进 WRITE_ACTIONS。
+     */
+    async orderStatUpload(msg) {
+      const b64 = String(msg.b64 ?? "").replace(/^data:[^;]*;base64,/, "");
+      const rawName = String(msg.name || "订单.xlsx");
+      const ext = (rawName.match(/\.([A-Za-z0-9]+)$/)?.[1] || "").toLowerCase();
+      if (!["xlsx", "xls", "csv"].includes(ext)) {
+        log(`❌订单文件只认 xlsx / xls / csv：${rawName}`);
+        return;
+      }
+      const buf = Buffer.from(b64, "base64");
+      if (!buf.length) {
+        log("❌没读到文件内容（浏览器那头没传上来）");
+        return;
+      }
+      if (buf.length > 30 * 1024 * 1024) {
+        log(`❌文件太大（${(buf.length / 1024 / 1024).toFixed(1)} MB，上限 30MB）`);
+        return;
+      }
+      // 文件名只留安全字符（中文/字母/数字/点/横线），防路径捣乱
+      const safe = rawName.replace(/[^\w.\-\u4e00-\u9fa5]/g, "_").slice(-80) || "订单.xlsx";
+      const dir = path.join(os.tmpdir(), "cherysis-orderstat");
+      let fp = "";
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fp = path.join(dir, `${Date.now()}-${safe}`);
+        fs.writeFileSync(fp, buf);
+      } catch (err: any) {
+        log(`❌临时文件写不了：${err.message}`);
+        return;
+      }
+      log(`ℹ订单统计：读取 ${safe}（${(buf.length / 1024).toFixed(0)} KB）`);
+      const sheet = readSheet(fp);
+      if (!sheet) {
+        return;
+      }
+      const guess = guessOrderColumns(sheet.headers);
+      log(`ℹ共 ${sheet.rows.length} 行数据；列：${sheet.headers.join(" / ")}`);
+      if (!guess) {
+        log("⚠没认出「选购商品」这类表头，请在界面上手动选名称列");
+      } else {
+        log(
+          `ℹ自动选列：名称列(X)=${guess.nameCol} 数量列(Y)=${guess.qtyCol || "（无，每行记 1 件）"}`,
+        );
+      }
+      post({
+        type: "orderStatLoaded",
+        path: fp,
+        name: safe,
+        columns: sheet.headers,
+        guess,
+        rowCount: sheet.rows.length,
+      });
+    },
+
+    /** 网页版导出：跟「不落盘导出照抄进货单」同一套 —— workbook 在内存里转 base64 回传，
+     *  浏览器自己存文件（网页版没有「选文件夹」这个能力）。 */
+    orderStatExportB64(msg) {
+      const rows: any[] = Array.isArray(msg.rows) ? msg.rows : [];
+      if (!rows.length) {
+        log("❌还没有统计结果，先点「开始统计」");
+        return;
+      }
+      try {
+        const b64 = XLSX.write(statWorkbook(rows), { type: "base64", bookType: "xlsx" });
+        post(
+          {
+            type: "orderStatFile",
+            b64,
+            name: `订单品项统计_${genTimestamp()}.xlsx`,
+            count: rows.length,
+          },
+          { toRequester: true },
+        );
+        log(`✅统计表已生成（${rows.length} 个品项），浏览器开始下载`);
       } catch (err: any) {
         log(`❌导出Excel异常：${err.message}`);
       }

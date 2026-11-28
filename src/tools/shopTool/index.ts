@@ -484,6 +484,8 @@ export function watchExternalChanges(
 
 export const shopTool: ToolDefinition = {
   toolName: "shopTool",
+  // 分类留 "system"：它决定侧边栏分组（system=系统管理）。「切走保留 DOM」不归它管，
+  // 是 main.html 的 utilityTools 名单单独说了算（那边把 shopTool 也加进去了）。
   category: "system",
   title: "🏪商品店铺管理",
   fragmentPath: "tools/shopTool/fragment.html",

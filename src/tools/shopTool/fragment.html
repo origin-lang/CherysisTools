@@ -694,11 +694,13 @@
          ⚠️ 控件只是换位置，**id 一个都不许改** —— js 全按 id 取元素（含 client-core.js 里
             对 readOnlyBtn 文案的动态改写）。 */
       /* 图标动作按钮：一排小按钮，点击区域保证不小于 24px 高。
-         内容可能是字符（★ ▾ / 📥 / ↩ / 🔓），也可能是内联 SVG（筛选那个漏斗）。 */
+         内容可能是字符（★ ▾ / ↩ / 🔓）、内联 SVG + 文字（筛选）、或 图标+文字（导入导出）——
+         筛选/导入导出带文字是为了让人一眼认出（2026-11-27），纯图标对不常用的人不明显。 */
       .icon-btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        gap: 4px;
         padding: var(--ui-py) 8px;
         min-width: 28px;
         font-size: var(--ui-fs);
@@ -813,6 +815,7 @@
         max-width: 160px;
         padding: 5px 4px;
       }
+
       /* 画册卡片尺寸：宽度和图片高度都由 --card-w / --card-h 驱动，值由工具栏那个
          「画册大小」下拉按人设定（client-product.js 的 applyGallerySize），
          在这里写死像素就没人能调了。兜底值 = 「大」那一档 */
@@ -2067,9 +2070,9 @@
           <button id="keywordSearchX" class="tb-search-x" type="button" title="清空搜索" aria-label="清空搜索" hidden>✕</button>
         </div>
         <select id="keywordSelect" title="这一列的取值是封闭的几个，直接选；选完立即生效。（选中「编号」时这里换成区间输入框，吃 A1~A33 语法）" hidden></select>
-        <button id="filterOpenBtn" class="icon-btn" title="筛选面板：所有可筛列收在一个面板里，勾一下就生效。跟左边搜索框是叠加关系（AND），不是替代。" aria-label="筛选"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.6 3h10.8l-4.2 5.2v4.1l-2.4 1.2V8.2L2.6 3z"/></svg></button>
+        <button id="filterOpenBtn" class="icon-btn" title="筛选面板：所有可筛列收在一个面板里，勾一下就生效。跟左边搜索框是叠加关系（AND），不是替代。" aria-label="筛选"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.6 3h10.8l-4.2 5.2v4.1l-2.4 1.2V8.2L2.6 3z"/></svg><span>筛选</span></button>
         <button id="starMenuBtn" class="icon-btn" title="星标操作（点开有菜单）：只看星标 / 复制星标清单 / 总览图预览 / 全部取消">★ ▾</button>
-        <button id="ioBtn" class="icon-btn" title="导入 / 导出商品清单（点开有菜单）">📥</button>
+        <button id="ioBtn" class="icon-btn" title="导入 / 导出商品清单（点开有菜单）">📥 <span>导入导出</span></button>
         <button id="undoBtn" class="icon-btn" disabled title="撤销上一步修改（最多回退 20 步）">↩</button>
         <button id="redoBtn" class="icon-btn" disabled title="重做上一步被撤销的操作">↪</button>
         <button id="refreshProductsBtn" class="icon-btn" title="重新从数据库加载商品（共享盘被别的电脑改过后，点这里看最新数据）">↻</button>

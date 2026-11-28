@@ -412,10 +412,13 @@
 
       function handleMessage(msg) {
         if (msg.type === "initToolList") {
-          // 顶部导航已移除，工具入口改到活动栏侧边目录树，这里只记录小工具名单
+          // 顶部导航已移除，工具入口改到活动栏侧边目录树，这里记录「切走时保留整页」的名单。
+          // shopTool 虽然分类是 system（决定侧边栏分组），但也要保留 DOM：否则从图片水印切回来
+          // 整块重建，搜索框空了、列表却还按旧词筛着（2026-11-27 老板报的）。这份名单跟分类
+          // 是两回事，别为了这个去改 category —— 那会把商品管理挪到「小工具」分组。
           utilityTools.clear();
           (msg.toolList || []).forEach((t) => {
-            if (t.category === "utility") utilityTools.add(t.toolName);
+            if (t.category === "utility" || t.toolName === "shopTool") utilityTools.add(t.toolName);
           });
         } else if (msg.type === "autoOpenTool") {
           switchTool(msg.toolName);

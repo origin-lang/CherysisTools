@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/retcheck.css" />
     <!-- 导入导出（2026-11-25）：工具箱里的第二个工具，一屏同时管导出与粘贴导入 -->
     <link rel="stylesheet" href="/impexp.css" />
+    <link rel="stylesheet" href="/orderstat.css" />
     <!-- ===== 加到主屏幕（PWA-lite）=====
          手机浏览器「添加到主屏幕」后变成全屏图标，没有地址栏。只有 manifest + 这几个 meta，
          **没有 service worker**（667 是局域网纯 HTTP，浏览器不给注册 SW；也正因如此，
@@ -70,7 +71,12 @@
           <option value="grade">等级</option>
           <option value="status">状态</option>
         </select>
-        <input id="q" class="grow2" type="search" placeholder="🔍 搜…" autocomplete="off" />
+        <div class="q-wrap grow2">
+          <!-- type 用 text 不用 search：type=search 的原生清空 ✕ 各端不一致（iOS 才有），
+               自己画一颗 qWipe —— 双份 ✕ 比没 ✕ 更难受 -->
+          <input id="q" type="text" placeholder="🔍 搜…" autocomplete="off" />
+          <button id="qWipe" class="q-wipe" type="button" title="清空" hidden>✕</button>
+        </div>
         <!-- 状态 / 品类 / 等级共用这一个下拉：选项按当前「搜哪一列」重建（见 renderScopeValue）。
              **单选** —— 要多选去筛选面板（那边勾几个都行）。选完立即生效，不用按回车。 -->
         <select id="scopeValue" class="grow2" title="选完立即生效，不用按回车" hidden></select>
@@ -92,9 +98,9 @@
              正好是溢出的那几像素。加号是通行的"新增"语义，这里又是页面上唯一的加号。 -->
         <button id="btnNew" class="primary" title="新建商品">＋</button>
       </header>
-      <!-- 编号表达式的写法提示：只在该模式下出现。
-           打字中途不筛列表（中间态 A → A1 → A1~ 一路闪会很难受），所以必须有个地方
-           告诉你「现在写的这句到底成不成立」—— 否则就是「填了没反应」。 -->
+      <!-- 编号表达式的提示行：2026-11-28 起只在「写法读不通」时出现（红字一句）。
+           常态整行 hidden —— 老板嫌那行示例文本太长；写法说明在 placeholder 和悬浮 title 里。
+           打字中途仍不筛列表（中间态 A → A1 → A1~ 一路闪会很难受），回车/失焦才生效。 -->
       <p id="qHint" class="q-hint" hidden></p>
       <!-- 生效中的条件（2026-10-26 老板定稿，方案 B）：
            原来一换行，8 条条件能占到 3 行（≈88px），条件一多把屏幕顶掉一大块。
@@ -145,6 +151,10 @@
           <button id="viewSet" class="stab" type="button">套装</button>
         </div>
         <span id="count" class="cnt muted"></span>
+        <!-- 「✕ 取消勾选(N)」（2026-11-28 老板加）：勾了 ≥1 才显示（.clrsel 默认 display:none，
+             .show 才显示 —— 不能靠 [hidden]，全局 button 自带 display 盖不住），点了立即清空全部勾选。
+             显隐和计数由 renderActive → syncClrSel 同步，不用在勾选变化点一个个补。 -->
+        <button id="btnClearSel" class="clrsel" type="button" title="取消所有勾选">✕ 取消勾选</button>
       </div>
       <main id="content" class="content"></main>
       <!-- 翻页条：内容区正下方、底部 tab 栏之上，**画册/列表共用同一条**（两边都渲染进 #content）。
@@ -390,6 +400,8 @@
               <!-- placeholder 由 applyNewKind 按类型改（普通 A001 / 套装 T001）——
                    写死成 A001 会让套装页在框被清空时暗示"A 开头"，2026-10-26 老板指出误导。 -->
               <input id="nCode" class="nv" type="text" placeholder="编号" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="8" />
+              <!-- ✕ 清空编号（2026-11-28 老板加）：有字才显示（js 管 style.display），跟搜索框 ✕ 同一套做法 -->
+              <button id="nCodeWipe" class="nside nwipe" type="button" title="清空编号" style="display: none">✕</button>
               <button id="btnNextCode" class="nside" type="button" title="用下一个空号">下一个空号</button>
             </div>
             <div class="nrow">
@@ -898,42 +910,12 @@
          原先这是新建页里的一个「普通商品 / 套装」页内开关，他明确否掉了：填到一半还能切类型，
          编号前缀、子编号清单清不清、图片跟不跟着走，一堆边界情况容易出问题。
          改成**先定后填**：这里选完就进新建页，进了就锁死（只能返回重选），页里不再有开关。
-         样式复用全局 .sheetbg / .sheet + 进货单那套 .p-opt（左图标 + 标题 + 一句说明，不用猜图标）。 -->
-    <div id="newKindSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="新建什么">
-      <div class="sheet">
-        <div class="sheetbar">
-          <span class="sheet-title">新建什么？</span>
-        </div>
-        <button id="nkNormal" class="p-opt" type="button">
-          <span class="p-opt-ic on">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5z" />
-              <path d="M4 8.5 12 13l8-4.5M12 13v7" />
-            </svg>
-          </span>
-          <span class="p-opt-tx">
-            <span class="p-opt-t">普通商品</span>
-            <span class="p-opt-s">A 开头的编号，进价售价各自算库存</span>
-          </span>
-        </button>
-        <button id="nkSet" class="p-opt" type="button">
-          <span class="p-opt-ic on">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5" />
-              <rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13" y="13" width="7.5" height="7.5" rx="1.5" />
-            </svg>
-          </span>
-          <span class="p-opt-tx">
-            <span class="p-opt-t">套餐 / 套装</span>
-            <span class="p-opt-s">T 开头的编号，装几件子商品、卖一个打包价</span>
-          </span>
-        </button>
-        <div class="sheetbts">
-          <button id="nkCancel" type="button">取消</button>
-        </div>
-      </div>
+         2026-11-28 再改：不再用屏幕底部的大板子（.sheetbg），改成锚在「＋」正下方的小菜单
+         （老板："我看很多软件都是那个＋号下面一点弹出来"）。菜单项照样叫 nkNormal / nkSet，
+         js 里 openKindSheet/closeKindSheet/enterNewScreen 那套口径不变，只是外壳换小了。 -->
+    <div id="newKindSheet" class="nk-menu" role="menu" aria-label="新建什么">
+      <button id="nkNormal" class="nk-mi" type="button">新建普通商品<span class="nk-mi-s">A 段编号</span></button>
+      <button id="nkSet" class="nk-mi" type="button">新建套装 / 套餐<span class="nk-mi-s">T 段编号</span></button>
     </div>
 
     <!-- 快速记数面板（2026-10-17）：老板给的原型是"输 33 → 点 + → 我填多少个"。
@@ -1140,6 +1122,91 @@
       </main>
     </section>
 
+    <!-- ===== 订单解析（2026-11-27，orderstat.js）=====
+         VS Code 端「每日销售 · 订单统计」搬上网页版：平台订单 Excel 浏览器上传（base64）→
+         后端 orderStatUpload 落临时文件 → orderStatRun 复用同一套解析口径（那边单测钉着）。
+         ⚠️ 宽屏这屏是**全屏**不是抽屉：故意不进 app.js 的 DRAWER_SCREENS / style.css 820px 名单
+         （老板要「跟商品一样全屏」）。想改回抽屉 = 两处名单一起加。 -->
+    <section id="screen-orderstat" class="screen">
+      <header class="bar">
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">订单解析</span>
+      </header>
+      <main class="content">
+        <div class="card os-card">
+          <div class="os-block">
+            <button type="button" class="os-go" id="ostPick">选择订单 Excel</button>
+            <input id="ostFile" type="file" accept=".xlsx,.xls,.csv" />
+            <p class="os-hint" id="ostHint">平台导出的订单表（xlsx / xls / csv），拆出每个编号卖了几件；库里没有的标红、无编号的灰字。</p>
+          </div>
+          <div class="os-block" id="ostColsRow" hidden>
+            <div class="os-selrow">
+              <div class="os-field">
+                <label for="ostNameCol">名称列（X）—— 编号从它末段提</label>
+                <select id="ostNameCol" class="os-sel"></select>
+              </div>
+              <div class="os-field">
+                <label for="ostQtyCol">数量列（Y）</label>
+                <select id="ostQtyCol" class="os-sel"></select>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="os-go" id="ostRun" hidden>开始统计</button>
+          <div id="ostStats" class="os-stats" hidden></div>
+          <div id="ostColToggles" class="os-tgs" hidden></div>
+          <div id="ostTableWrap" class="os-wrap" hidden></div>
+          <button type="button" class="os-go" id="ostExport" hidden>导出 Excel</button>
+          <details class="os-rule" id="ostRuleBox">
+            <summary>⚙️ 解析规则 <span class="os-sub">默认口径：分号拆段、最后一个 - 之后提编号</span></summary>
+            <div class="os-rgrid">
+              <div class="os-field">
+                <label for="ostRuleSeg">段分隔符（一行多商品）</label>
+                <select id="ostRuleSeg">
+                  <option value=";">分号 ;（认全角）</option>
+                  <option value="、">顿号 、</option>
+                  <option value=",">逗号 ,（认全角）</option>
+                </select>
+              </div>
+              <div class="os-field">
+                <label for="ostRulePos">编号取哪段</label>
+                <select id="ostRulePos">
+                  <option value="tail">最后一个 - 之后</option>
+                  <option value="first">第一个 - 之后</option>
+                  <option value="all">整段（不用分隔符）</option>
+                </select>
+              </div>
+              <div class="os-field">
+                <label for="ostRuleTail">分隔符</label>
+                <input type="text" id="ostRuleTail" maxlength="3" placeholder="-" />
+              </div>
+              <div class="os-field">
+                <label>编号格式</label>
+                <div class="os-rinline">
+                  <input type="text" id="ostRulePrefix" maxlength="1" placeholder="任意" />
+                  <select id="ostRuleLen">
+                    <option value="4">≤4 位</option>
+                    <option value="6">≤6 位</option>
+                  </select>
+                </div>
+              </div>
+              <div class="os-field os-full">
+                <label class="os-chk"><input type="checkbox" id="ostRuleParen" checked /> 认括号形态 -(A842)</label>
+              </div>
+            </div>
+            <div class="os-rbtns">
+              <button type="button" class="os-mini os-mini-go" id="ostTryBtn">▶ 试跑</button>
+              <button type="button" class="os-mini" id="ostRuleReset">恢复默认</button>
+            </div>
+            <textarea id="ostTryText" rows="4" spellcheck="false" placeholder="粘几行订单名称试跑（一行一条）"></textarea>
+            <pre id="ostTryOut" class="os-tryout" hidden></pre>
+          </details>
+        </div>
+      </main>
+    </section>
+
     <!-- ===== 退货核对（2026-10-20，retcheck.js）=====
          粘贴一批条形码做「退货清单」→ 摄像头连续扫：
          在清单里（要退的）= 红 + 高音 + 尬住等「知道了」；不在 = 绿 + 低音，自动下一个。
@@ -1258,5 +1325,7 @@
     <script src="/retcheck.js"></script>
     <!-- 导入导出：工具箱里的第二个工具，同上（toolkit.js 注册了工具卡，这里只负责这一屏） -->
     <script src="/impexp.js"></script>
+    <!-- 订单解析：工具箱里的第 4 个工具，同上（toolkit.js 注册了工具卡，这里只负责这一屏） -->
+    <script src="/orderstat.js"></script>
   </body>
 </html>

@@ -28,6 +28,8 @@
     // 导入排导出上面（2026-11-25 晚老板）：常干的是把表格灌进来，导出是偶尔。
     { id: "import", icon: "📥", name: "导入商品", screen: "screen-import" },
     { id: "export", icon: "📤", name: "导出商品", screen: "screen-export" },
+    // 订单解析（2026-11-27）：VS Code 端「每日销售 · 订单统计」上网页版，宽屏全屏
+    { id: "orderstat", icon: "📊", name: "订单解析", screen: "screen-orderstat" },
   ];
 
   function render() {

@@ -1,0 +1,345 @@
+/* 订单解析（orderstat.js）—— 工具页第 4 张卡点进来的整屏。
+   样式全部 os- 前缀自持，不依赖 impexp.css / toolkit.css（各功能文件样式自持，摘卡不牵连）。
+   宽屏这屏走**全屏**（不进 app.js 的 DRAWER_SCREENS，.screen 本身就是铺满的）；
+   但卡本体 2026-11-27 老板点名收窄居中（按钮拉到 1400px 太宽）。 */
+
+.os-card {
+  max-width: 980px;
+  /* 2026-11-27 老板：按钮/内容贴着卡片边界不好看 —— 卡自己给一圈内边距，
+     规则块就不再自己带横向 padding（避免双份）。 */
+  padding: 12px 14px 14px;
+}
+.os-block {
+  margin-bottom: 14px;
+}
+/* 提示条：进度/结果一句话（后端日志另有去处）。bad=红的失败话 */
+.os-hint {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-all;
+}
+.os-hint.bad {
+  color: var(--danger);
+}
+/* 选文件 / 开始统计 / 导出：同一颗大按钮（实心绿；导出还没结果时整个藏掉）。
+   2026-11-27 老板定论：全宽没关系，保持 width:100%。 */
+.os-go {
+  width: 100%;
+  min-height: 46px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+}
+.os-go:active {
+  opacity: 0.85;
+}
+.os-go[disabled] {
+  opacity: 0.45;
+}
+/* 隐藏的文件入口：点上面的按钮代点它（input 本身永远不显示） */
+#ostFile {
+  display: none;
+}
+/* 两个列选择并排：名称列(X) / 数量列(Y)，跟电脑端一样的两个下拉（多一个都误导人） */
+.os-selrow {
+  display: flex;
+  gap: 10px;
+}
+.os-field {
+  min-width: 0;
+}
+.os-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.os-sel {
+  width: 100%;
+  min-height: 38px;
+  font: inherit;
+  font-size: 16px; /* iOS 聚焦 <16px 输入框会整页放大 —— 硬要求，别收 */
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+/* 统计四格小卡 */
+.os-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.os-stat {
+  background: var(--soft);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.os-stat b {
+  font-size: 16px;
+  margin-left: 2px;
+  color: var(--fg);
+}
+.os-stat.bad b {
+  color: var(--danger);
+}
+/* 列显隐小胶囊（表格上方，电脑端同款）：on=在显示、off=藏了（划线+半透明） */
+.os-tgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.os-tg {
+  min-height: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+.os-tg.off {
+  opacity: 0.5;
+  text-decoration: line-through;
+  color: var(--muted);
+}
+/* 表：横向滚动兜底（订单名称很长），表头吸顶 */
+.os-wrap {
+  max-height: 56vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+.os-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.os-wrap th,
+.os-wrap td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.os-wrap th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.os-wrap td:first-child,
+.os-wrap th:first-child {
+  padding-left: 12px;
+}
+/* 排序箭头：只有箭头按钮能排（电脑端 B 档同款口径，点表头文字不排） */
+.os-sort {
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--line);
+  font-size: 11px;
+}
+.os-sort.on {
+  color: var(--brand);
+}
+/* 框选高亮（拖选只高亮不复制，电脑端同款）：淡绿一块 */
+.os-wrap td.os-sel {
+  background: rgba(35, 168, 132, 0.14);
+}
+/* 名称列：默认省略号，点一下展开全文（手机没有悬浮）；电脑宽屏还能 hover 看原生 title */
+.os-namecell {
+  max-width: 300px;
+}
+.os-name {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.os-namecell.open {
+  white-space: normal;
+}
+.os-namecell.open .os-name {
+  max-width: none;
+  white-space: normal;
+  word-break: break-all;
+}
+.os-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #f5a623;
+  color: #fff;
+  font-size: 11px;
+}
+/* 行的颜色语义（电脑端同款）：红=库里没有、灰=无编号 */
+tr.os-unknown td {
+  color: var(--danger);
+}
+tr.os-nocode td {
+  color: var(--muted);
+}
+/* 合计行 */
+.os-wrap tfoot td {
+  border-bottom: 0;
+  background: var(--soft);
+  font-weight: 500;
+}
+/* ===== 解析规则折叠块（2026-11-27 重排：label 在上、网格对齐，不再是一行散装小字）=====
+   横向留白由 .os-card 统一给（14px），这里只管上下。 */
+.os-rule {
+  border-top: 1px solid var(--line);
+  padding: 10px 0 6px;
+}
+.os-rule summary {
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+.os-rule .os-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+.os-rgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+  margin-top: 12px;
+}
+.os-rinline {
+  display: flex;
+  gap: 8px;
+}
+.os-rinline input,
+.os-rinline select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.os-rule input[type="text"],
+.os-rule select,
+#ostTryText {
+  width: 100%;
+  min-height: 36px;
+  font: inherit;
+  font-size: 16px; /* 同一条硬要求 */
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 9px;
+}
+#ostTryText {
+  margin-top: 12px;
+  min-height: 0;
+  resize: vertical;
+}
+.os-chk {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--fg);
+  min-height: 36px;
+}
+.os-chk input {
+  width: 16px;
+  height: 16px;
+}
+.os-rbtns {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+/* 两颗小按钮分主次：试跑=实心绿淡底，恢复默认=幽灵描边 */
+.os-mini {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: none;
+  color: var(--fg);
+  font-size: 14px;
+}
+.os-mini-go {
+  border-color: var(--brand);
+  background: rgba(35, 168, 132, 0.1);
+  color: var(--brand);
+}
+/* 试跑回包：等宽字体一行一条 */
+.os-tryout {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  background: var(--soft);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--fg);
+}
+/* 右键小菜单（复制选中）：orderstat 自持一颗小窗，跟 app.js 的 #ctxMenu 一套视觉语言 */
+.os-ctx {
+  position: fixed;
+  z-index: 60;
+  display: none;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.os-ctx button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+}
+.os-ctx button:hover,
+.os-ctx button:active {
+  background: rgba(35, 168, 132, 0.12);
+  color: var(--brand);
+}
+/* 宽屏全屏：屏和卡都通栏铺满（老板 2026-11-27 明确「不用特地中间」），表格放开高度。
+   .content 保持全局 12px（老板 2026-11-27 撤掉我加的 32px 覆盖 —— 通栏就好，外边不用再加）。 */
+@media (min-width: 820px) {
+  .os-card {
+    max-width: none;
+  }
+  .os-wrap {
+    max-height: none;
+  }
+  .os-rgrid {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .os-namecell {
+    max-width: 420px;
+  }
+  .os-name {
+    max-width: 380px;
+  }
+}

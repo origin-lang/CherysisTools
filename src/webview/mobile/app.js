@@ -1299,6 +1299,9 @@
     // 右边是"点选/区间"控件的那几列，搜索词不参与过滤（那些列已经由各自的控件精确筛了；
     // 留着上一段文字继续筛，人只会觉得「我明明没输东西，怎么少了」）
     var q = scopeUsesText(scope) ? state.q.trim().toLowerCase() : "";
+    // 名称档空格 = 或者（OR，2026-11-26 老板定的语义）：「蓝色 手链」= 名称含蓝色
+    // 或含手链都显示（任意一个子串命中就出来）。只改名称档，「全部」档的拼句玩法不动。
+    var nameTerms = scope === "name" ? q.split(/[\s\u3000]+/).filter(Boolean) : [];
     var cq = codeQuery();
     var out = state.products.filter(function (p) {
       // 「已勾选」视图（甲）：跟其它条件叠加 —— 搜了字再开它 = 勾过的且匹配搜索的
@@ -1318,6 +1321,14 @@
       // 电脑版「全部」还有「跨字段空格拼接」和「编号去零兜底」两条历史行为，手机上没继承：
       // 手机上手打空格少，去零兜底又容易把「香薰 12」捞出一堆编号，看着像 bug。
       if (scope !== "all") {
+        if (scope === "name") {
+          for (var ti = 0; ti < nameTerms.length; ti++) {
+            if (String(p.name === undefined || p.name === null ? "" : p.name).toLowerCase().indexOf(nameTerms[ti]) >= 0) {
+              return true;
+            }
+          }
+          return false;
+        }
         return String(p[scope] === undefined || p[scope] === null ? "" : p[scope]).toLowerCase().indexOf(q) >= 0;
       }
       for (var i = 0; i < KEYWORD_FIELDS.length; i++) {
@@ -1328,7 +1339,27 @@
       }
       return false;
     });
-    return sortList(out);
+    var list = sortList(out);
+    // 名称搜索排序（2026-11-27 老板）：命中词数多的排前面；平手保持原顺序 ——
+    // 默认档原顺序就是编号字典序（sortList 的 parseCodeTok 那套），换了库存/售价等
+    // 排序平手就按那个排。稳定排序平手不会打乱 sortList 给的次序；电脑端同一口径。
+    if (scope === "name" && nameTerms.length) {
+      var hits = [];
+      for (var hi = 0; hi < list.length; hi++) {
+        var pnm = String(list[hi].name === undefined || list[hi].name === null ? "" : list[hi].name).toLowerCase();
+        var hn = 0;
+        for (var tj = 0; tj < nameTerms.length; tj++) {
+          if (pnm.indexOf(nameTerms[tj]) >= 0) {
+            hn++;
+          }
+        }
+        hits.push(hn);
+      }
+      var dec = list.map(function (p, i2) { return { p: p, h: hits[i2] }; });
+      dec.sort(function (a, b) { return b.h - a.h; });
+      list = dec.map(function (x) { return x.p; });
+    }
+    return list;
   }
 
   function isLow(p) {
@@ -1458,7 +1489,7 @@
       $("content").innerHTML =
         warn +
         '<div class="tblwrap"><table class="tbl"><thead><tr>' +
-        '<th class="selcol selcol-h" data-selall="1" title="全选/全不选（当前列表）">✓</th><th>编号</th><th>名称</th><th class="pic">图片</th><th>进价</th><th>售价</th><th>等级</th><th>库存</th><th>状态</th>' +
+        '<th class="selcol selcol-h" data-selall="1" title="全选/全不选（当前列表）">✓</th><th>编号</th><th>名称</th><th class="pic">图片</th><th>进价</th><th>售价</th><th>等级</th><th>库存</th><th class="stcol">状态</th><th class="opcol">操作</th>' +
         "</tr></thead><tbody>" +
         list
           .map(rowHtml)
@@ -1597,7 +1628,7 @@
       // ⚠️ `data-ed` **必须留在 <td> 上**：点一下切换的逻辑靠 closest("td[data-ed]") 找
       //    （见 bind 里那两处），挪到内层 span 上就整个失效 —— 点了没反应。
       // 行高不变：td 上下 padding 仍是 11px，只是把里面那行文字换成 18px 高的胶囊。
-      '<td class="ed st' +
+      '<td class="stcol ed st' +
       (off ? " low" : "") +
       '" data-ed="status" title="' +
       (off ? "已下架 · 点一下上架" : "在售 · 点一下下架") +
@@ -1606,6 +1637,28 @@
       '">' +
       (off ? "已下架" : "在售") +
       "</span></td>" +
+      // 操作列（2026-11-27 老板加）：上下架 + 转B，两颗按钮放一起。宽屏才露（CSS 跟 selcol 同断点，
+      // 手机上表格已经够挤，状态格那颗胶囊照旧能点，不亏）。两颗都跟状态格共用 toggleStatus / turnToB。
+      // 转B：套装不显示 —— 后端禁止 T 段跨类型改号，给了也是点了被拒。
+      '<td class="opcol">' +
+      '<button type="button" class="opStatusBtn' +
+      (off ? " off" : "") +
+      '" data-opstatus="' +
+      p.id +
+      '" title="' +
+      (off ? "点一下上架" : "点一下下架") +
+      '">' +
+      (off ? "上架" : "下架") +
+      "</button>" +
+      (isSet
+        ? ""
+        : '<button type="button" class="tobBtn" data-tob="' +
+          p.id +
+          '" title="把这个商品的编号改成 B 段的下一个空号，图片文件夹一起改名（弹窗二次确认）">' +
+          '<svg class="tobIco" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+          '<path d="M13.6 8A5.6 5.6 0 1 1 8 2.4"/><path d="M8 0.6 8 4.3 11.4 2.4Z" fill="currentColor" stroke="none"/>' +
+          "</svg>转B</button>") +
+      "</td>" +
       "</tr>"
     );
   }
@@ -2079,6 +2132,7 @@
       state.selOnly = false;
     }
     var selN = selCount();
+    syncClrSel(); // subtabs 行那颗「✕ 取消勾选(N)」跟着勾选数显隐/换数
     var selPill = selN
       ? '<button type="button" class="pill selOnly' + (state.selOnly ? " on" : "") +
         '" data-clr="selOnly" title="只看已勾选；再点一下取消"><span>已勾选 ' + selN + "</span></button>"
@@ -2480,26 +2534,24 @@
         : "按" + label + "筛：选完立即生效，不用按回车";
   }
 
-  /** 编号模式下的写法提示。打字中途不筛列表，所以必须有个地方告诉你"这句成不成立" */
+  /** 编号模式下的提示。2026-11-28 老板：常态提示（写法示例/「✓ 认得」）太长不要了 ——
+   *  写法说明交给 placeholder（A1~A33）和悬浮 title；只留「这句读不通」的红字一句，
+   *  不然写岔了没反应像坏了。空框 / 认得 → 整行 hidden，一格像素都不占。 */
   function updateQHint(raw) {
     var hint = $("qHint");
     if (!hint || state.scope !== "code") {
       return;
     }
     var txt = String(raw === undefined || raw === null ? "" : raw).trim();
-    if (!txt) {
-      hint.textContent = "编号范围　例：A1~A33（全角「～」也认）、A1、A1~A33,B1~B22　—　回车生效";
-      hint.classList.remove("bad");
-      return;
-    }
-    var parsed = parseCodeQuery(txt);
-    if (parsed.bad) {
+    var parsed = txt ? parseCodeQuery(txt) : null;
+    if (parsed && parsed.bad) {
       hint.textContent = parsed.msg || "这句编号写法读不通，先改一下";
       hint.classList.add("bad");
+      hint.hidden = false;
       return;
     }
-    hint.textContent = "✓ 这句认得，回车（或点别处）生效";
     hint.classList.remove("bad");
+    hint.hidden = true;
   }
 
   /** 编号表达式提交（回车 / 失焦）。见 $("q").oninput 那段说明为什么不当场筛 */
@@ -2524,6 +2576,11 @@
     }
     var isSelectCol = !!SCOPE_SELECT_COLS[scope];
     q.hidden = isSelectCol;
+    // q 外面包了层 .q-wrap（放清空 ✕）—— 收要整层收，不然 q 隐了还剩个空壳占位
+    var qw = q.closest(".q-wrap");
+    if (qw) {
+      qw.hidden = isSelectCol;
+    }
     sel.hidden = !isSelectCol;
     hint.hidden = scope !== "code";
     if (scope === "code") {
@@ -4313,6 +4370,18 @@
     state.selIds = {};
     renderList();
   }
+  /** subtabs 行右端的「✕ 取消勾选(N)」（2026-11-28 老板加）：勾了 ≥1 才出现，
+   *  点了立即清空 —— 不用确认，重新勾就行（可逆操作）。显隐跟数挂在 renderActive，
+   *  那里是所有勾选变化（toggleSel / setPageSel / clearSelAll / applyDelta 重画）的汇合点。 */
+  function syncClrSel() {
+    var b = $("btnClearSel");
+    if (!b) {
+      return;
+    }
+    var n = selCount();
+    b.classList.toggle("show", n >= 1);
+    b.textContent = n >= 1 ? "✕ 取消勾选(" + n + ")" : "";
+  }
   // ---------- 宽屏右键菜单（2026-11-25）----------
   // 网页没有「原生自定义右键菜单」这回事：拦掉浏览器菜单、自己画一个浮层（项目里套装行同款）。
   // 只在宽屏 + 鼠标有效，手机没有右键事件、完全不受影响。
@@ -4340,7 +4409,7 @@
     if (it.sep) {
       return '<div class="ctxsep"></div>';
     }
-    var cls = "ctxi" + (it.disabled ? " dis" : "") + (it.sub ? " has-sub" : "");
+    var cls = "ctxi" + (it.disabled ? " dis" : "") + (it.sub ? " has-sub" : "") + (it.danger ? " danger" : "");
     return (
       '<button type="button" class="' + cls + '" data-ctx="' + it.act + '" data-sub="' + (it.sub ? "1" : "") + '"' +
       (it.disabled ? " disabled" : "") + (it.title ? ' title="' + esc(it.title) + '"' : "") + ">" + esc(it.label) + "</button>"
@@ -4516,6 +4585,18 @@
       exportWmCodes([p.code], true);
       return;
     }
+    if (act === "toB") {
+      turnToB(id);
+      return;
+    }
+    if (act === "clrimg") {
+      clearImagesOne(p);
+      return;
+    }
+    if (act === "del") {
+      deleteOneProduct(p);
+      return;
+    }
     if (act === "bCopyRows") {
       var ids = [];
       for (var i = 0; i < ps.length; i++) {
@@ -4536,6 +4617,163 @@
       exportWmCodes(selCodes(), true);
       return;
     }
+    if (act === "bDel") {
+      batchDeleteSelected(ps);
+      return;
+    }
+    if (act === "bClrImg") {
+      batchClearImagesSel(ps);
+      return;
+    }
+  }
+
+  /**
+   * 单个删除（2026-11-27 老板加）：右键主菜单里那颗「删除」，只删右键这一行。
+   * 确认框跟批量删除同一套话术：编号 + 连带 + 硬删除不可撤销。
+   * 后端 deleteProduct 自带备份 + 清图片夹 + 套装代价汇总；回包 productsDelta 带 removed，
+   * 现有 applyDelta 认领刷新，不用自己 loadAll。
+   */
+  function deleteOneProduct(p) {
+    if (!p) {
+      return;
+    }
+    var setNote =
+      num(p.kind) === 1
+        ? "这是个套装，成员关联一并清除。"
+        : "若被套装引用会一并摘出。";
+    if (!window.confirm("确认删除 " + p.code + "？\n\n连带：对应图片文件夹一起删除；" + setNote + "\n\n⚠️ 硬删除、不可撤销（操作前有整库备份）。")) {
+      return;
+    }
+    invoke("deleteProduct", { id: p.id })
+      .then(function (j) {
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "删除失败");
+        }
+        pushLog("🗑已删除 " + p.code);
+        toast("已删除 " + p.code);
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : "网络或服务端出错";
+        pushLog("❌删除失败：" + why);
+        toast("没删成：" + why, true);
+      });
+  }
+
+  /**
+   * 清空图片文件夹（单个，2026-11-28 老板加）：右键主菜单里那颗。文件真删、不碰数据库
+   * （后端 clearImages：无文件夹就记一条日志，不算失败）。跟电脑端右键同一话术。
+   */
+  function clearImagesOne(p) {
+    if (!p) {
+      return;
+    }
+    if (!window.confirm("确认清空 " + p.code + " 的图片文件夹？（文件会真的删除）")) {
+      return;
+    }
+    invoke("clearImages", { code: p.code })
+      .then(function (j) {
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "清空失败");
+        }
+        pushLog("🗑已清空 " + p.code + " 的图片文件夹");
+        toast("已清空 " + p.code + " 的图片文件夹");
+        // 图片残留收尾（2026-11-28 老板：「列表清空文件夹后图还显示」）：文件删了，
+        // 但屏幕上的 <img> 还挂着旧缩略图，不重画就一直是"有图"的假象。
+        // 跟详情页删图同一条收尾（afterImageDeleted）：bumpImg 换号 + loadAll 重画，
+        // 重画出的 /api/image 404 → onerror 变「暂无图片」。
+        afterImageDeleted(p.code);
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : "网络或服务端出错";
+        pushLog("❌清空图片文件夹失败：" + why);
+        toast("没清成：" + why, true);
+      });
+  }
+
+  /**
+   * 批量清空图片文件夹（2026-11-28 老板加）：批量子菜单里，跟电脑端 batchClearImages 同接口
+   * （clearImagesBatch {codes}）。确认框列数量 + 编号样例。
+   */
+  function batchClearImagesSel(ps) {
+    if (!ps || !ps.length) {
+      toast("先勾选要清空图片的商品");
+      return;
+    }
+    var codes = ps.map(function (x) { return x.code; });
+    var sample = codes.slice(0, 8).join("、") + (codes.length > 8 ? " 等" : "");
+    if (!window.confirm("确认清空选中的 " + codes.length + " 个商品的图片文件夹？\n" + sample + "\n（文件会真的删除，清完找不回来）")) {
+      return;
+    }
+    invoke("clearImagesBatch", { codes: codes })
+      .then(function (j) {
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "清空失败");
+        }
+        pushLog("🗑已批量清空 " + codes.length + " 个商品的图片文件夹：" + sample);
+        toast("已清空 " + codes.length + " 个商品的图片文件夹");
+        // 批量同款收尾（残留修复 2026-11-28）：每个编号都换号，loadAll 只发一次（别 N 发）；
+        // 详情抽屉开着且正好在被清的编号里，顺手把详情的图也刷掉。
+        codes.forEach(bumpImg);
+        state.imgStatsLoaded = false;
+        if (state.detail && codes.indexOf(state.detail.code) >= 0) {
+          loadImages(state.detail.code);
+        }
+        invoke("loadAll");
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : "网络或服务端出错";
+        pushLog("❌批量清空失败：" + why);
+        toast("没清成：" + why, true);
+      });
+  }
+
+  /**
+   * 批量删除（2026-11-27 老板加）：右键批量子菜单里，二次确认后才动。
+   * 硬删除不可撤销 —— 确认框把「删几款 / 哪些编号 / 连带丢什么」列清楚，别让人只看到一句「确定吗」。
+   * 后端 deleteProducts 自带整库备份 + 清图片文件夹 + 套装引用汇总，前端不重复造。
+   */
+  function batchDeleteSelected(ps) {
+    if (!ps || !ps.length) {
+      toast("先勾选要删除的商品");
+      return;
+    }
+    var codes = ps.map(function (x) { return x.code; });
+    var setsAffected = {};
+    ps.forEach(function (x) {
+      if (num(x.kind) === 1) {
+        setsAffected[x.code] = 1;
+      }
+    });
+    // 套装成员关系前端没有全量反查表（后端 setsOfCode 才给得起），这里只点出「其中 N 个是套装」
+    var setCount = Object.keys(setsAffected).length;
+    var sample = codes.slice(0, 8).join("、") + (codes.length > 8 ? " 等" : "");
+    var lines = [
+      "确认删除选中的 " + codes.length + " 款？",
+      "",
+      "编号：" + sample,
+      "连带：对应图片文件夹会一起删除；" + (setCount ? "其中 " + setCount + " 个是套装（成员引用一并清掉）" : "若有套装引用也会一并清掉"),
+      "",
+      "⚠️ 硬删除、不可撤销（操作前有整库备份）。",
+    ];
+    if (!window.confirm(lines.join("\n"))) {
+      return;
+    }
+    var ids = ps.map(function (x) { return x.id; });
+    invoke("deleteProducts", { ids: ids })
+      .then(function (j) {
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "删除失败");
+        }
+        clearSelAll();
+        // 后端 productsDelta 带 removed，现有 applyDelta 会认领并刷新列表 —— 不用自己 loadAll
+        pushLog("🗑已批量删除 " + codes.length + " 款：" + sample);
+        toast("已删除 " + codes.length + " 款");
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : "网络或服务端出错";
+        pushLog("❌批量删除失败：" + why);
+        toast("没删成：" + why, true);
+      });
   }
   function openCtxMenu(x, y, id, col) {
     var m = $("ctxMenu");
@@ -4547,14 +4785,12 @@
     closeCtxSub();
     var n = selCount();
     var items = [];
-    // 批量操作排**第一条**：勾了就有（≥1 款，2026-11-25 二版老板："批量操作怎么没了 / 都要啊" ——
-    // 原来门槛是 2 款、还压在最底下，勾完看不出来能批量）。子菜单里那五样原样不动。
-    if (n >= 1) {
-      items.push({ act: "__batch", label: "批量操作（已选 " + n + " 款）", sub: true });
-      items.push({ sep: true });
-    }
-    // 复制那一组（2026-11-25 老板定的顺序）：复制（这一格）→ 复制整行 → 复制整列 → 复制完整名称 → 导出水印。
-    // 一组连着排，中间不再插分隔线（"排版不行"就是说这个）。
+    // 批量操作排**第一条**，而且常驻（2026-11-27 老板：不勾选时右键也要能开子菜单，
+    // 好看到有哪些批量功能）。没勾选时子菜单里依赖勾选的项置灰，只留「批量勾选」可点。
+    items.push({ act: "__batch", label: n >= 1 ? "批量操作（已选 " + n + " 款）" : "批量操作", sub: true });
+    items.push({ sep: true });
+    // 复制那一组：复制（这一格）→ 复制整行 → 复制整列 → 复制完整名称；
+    // 「导出水印」另起一组（2026-11-27 老板：复制完整名称下面划一道线再说导出水印）。
     if (ctxCol >= 0) {
       var tr = $("content").querySelector('tr[data-id="' + id + '"]');
       var tds = tr ? tr.querySelectorAll("td") : [];
@@ -4565,9 +4801,16 @@
       items.push({ act: "copyRow", label: "复制整行" });
     }
     items.push({ act: "copyName", label: "复制完整名称" });
+    items.push({ sep: true });
     items.push({ act: "wm", label: "导出水印" });
     // 导出水印 1:1（2026-11-26 老板加）：同一条链路带 square，文件名 *_水印方.jpg
     items.push({ act: "wmSq", label: "导出水印 1:1" });
+    // 单个操作（2026-11-27 老板加）：转B / 删除都只对右键这一行生效。⚠️ 转B**不进批量操作
+    // 子菜单**（老板明令：转B只能一个个来），删除的批量版在子菜单里，两不耽误。
+    items.push({ sep: true });
+    items.push({ act: "toB", label: "转B系列" });
+    items.push({ act: "clrimg", label: "清空图片文件夹", danger: true });
+    items.push({ act: "del", label: "删除", danger: true });
     m.innerHTML = items.map(ctxItemHtml).join("");
     m.hidden = false;
     // 先量出来再定位：贴边时往里收，别跑到屏幕外
@@ -4584,14 +4827,20 @@
     if (!s || !anchor) {
       return;
     }
-    // 顺序按 2026-11-25 老板给的：先勾选/取消，再复制整行、复制名称，最后导出水印（不写"（N 款）"）
+    // 顺序按老板给的：勾选 →（划线）→ 复制 →（划线）→ 水印 →（划线）→ 删除。
+    // 「批量操作」常驻了，不勾选也能开这个子菜单；各动作自己兜住「没勾选」的空情况。
     s.innerHTML = [
       { act: "bSelAll", label: "批量勾选" },
       { act: "bSelNone", label: "批量取消勾选" },
+      { sep: true },
       { act: "bCopyRows", label: "批量复制整行" },
       { act: "bCopyNames", label: "批量复制完整名称" },
+      { sep: true },
       { act: "bWm", label: "批量导出水印" },
       { act: "bWmSq", label: "批量导出水印 1:1" },
+      { sep: true },
+      { act: "bClrImg", label: "批量清空图片文件夹", danger: true },
+      { act: "bDel", label: "批量删除", danger: true },
     ]
       .map(ctxItemHtml)
       .join("");
@@ -4984,7 +5233,10 @@
   /** 算一个库里没有的空号（不写进任何输入框），给「🆕 新建子编号」预填用 */
   function computeFreeCode(prefix) {
     var raw = String($("nCode").value || "").trim().toUpperCase();
-    var m = /^([A-Z])(\d{1,4})$/.exec(raw);
+    // 2026-11-28 老板规则：框里打了字母（哪怕还没打数字，比如只打了个 W）就算认了这个段，
+    // 「下一个空号」就顺着这个段找；框是空的才回落到当前编号段。
+    // 原来的正则要求「字母+数字」整段匹配，只打个 W 匹配失败 → 静默落回 A 段（就是这个 bug）。
+    var m = /^([A-Z])/.exec(raw);
     if (!prefix) {
       prefix = m ? m[1] : activePrefix();
     }
@@ -5000,6 +5252,60 @@
     }
     pushLog("❌这个前缀的编号用满了");
     return "";
+  }
+
+  /**
+   * 转B系列（2026-11-27 老板加）：把这一个商品的编号改成 B 段第一个空号，图片文件夹一起改。
+   * 一次只转一个 —— 不批量（老板：「只一个个的做」）。后端 updateProductField 收到 field=code
+   * 时自带 renameImageFolder：目标夹有东西就整单取消（不覆盖图片），前端不用重复造这套校验。
+   * 确认文案把「包含图片文件夹」写明，别让人以为只改数据库。
+   */
+  function turnToB(id) {
+    var p = findProduct(id);
+    if (!p) {
+      return;
+    }
+    if (num(p.kind) === 1) {
+      toast("套装不转B系列（T 段是套装专用）", true);
+      return;
+    }
+    if (/^B/i.test(String(p.code || ""))) {
+      toast(p.code + " 已经是 B 段编号", true);
+      return;
+    }
+    var used = {};
+    state.products.forEach(function (x) {
+      used[String(x.code || "").toUpperCase()] = 1;
+    });
+    var to = "";
+    for (var n = 1; n <= 9999; n++) {
+      var code = "B" + String(n).padStart(3, "0");
+      if (!used[code]) {
+        to = code;
+        break;
+      }
+    }
+    if (!to) {
+      toast("B 段的号用满了（B001~B9999）", true);
+      return;
+    }
+    if (!window.confirm("是否转成 " + to + "（包含图片文件夹）？\n\n原编号 " + p.code + " → " + to + "；图片文件夹会一起改名。目标编号下若已有图片会取消本次转换。")) {
+      return;
+    }
+    invoke("updateProductField", { id: id, field: "code", value: to })
+      .then(function (j) {
+        if (j && (j.ok === false || j.__opFailed)) {
+          throw new Error(opFailedText(j) || j.error || "改号失败");
+        }
+        // 成功不用自己改 DOM：后端 productsDelta 回来会走 applyDelta 整行校准（含图片夹改名结果）
+        pushLog("✅已转B系列：" + p.code + " → " + to + "（图片文件夹同步）");
+        toast("已转成 " + to);
+      })
+      .catch(function (err) {
+        var why = err && err.message ? err.message : "网络或服务端出错";
+        pushLog("❌转B失败：" + why);
+        toast("没转成：" + why, true);
+      });
   }
 
   /**
@@ -5057,12 +5363,22 @@
     return null;
   }
 
+  /** 编号框的 ✕（2026-11-28 老板加）：有字才显示，点了清空 —— 跟搜索框 #qWipe 同一套做法。
+   *  显隐统一挂在 checkNewCode（输入/失焦/进页/点「下一个空号」/保存成功清框都经过它）。 */
+  function syncCodeWipe() {
+    var b = $("nCodeWipe");
+    if (b) {
+      b.style.display = String($("nCode").value || "").trim() ? "" : "none";
+    }
+  }
+
   /** 编号框下面那行提示：占号就红字点名是谁，不占号就收起来 */
   function checkNewCode() {
     var el = $("nCodeHint");
     if (!el) {
       return null;
     }
+    syncCodeWipe();
     var owner = findCodeOwner($("nCode").value);
     if (owner) {
       var who = String(owner.name || "").trim();
@@ -5461,12 +5777,19 @@
     } else {
       updateRuleHint();
     }
+    syncCodeWipe(); // 编号框可能刚被清掉/填过，✕ 跟着显隐
   }
 
-  /** 点「＋」之后要选的东西全在这一格：选完再进新建页（先定后填） */
+  /** 点「＋」之后要选的东西全在这一格：选完再进新建页（先定后填）。
+   *  2026-11-28 老板改版：不再用屏幕底部的大板子，改成锚在「＋」正下方的小菜单
+   *  （跟常见软件一致）。位置每次打开时按按钮实况算（fixed 定位），不用建遮罩层。 */
   function openKindSheet() {
     var s = $("newKindSheet");
-    if (s) {
+    var b = $("btnNew");
+    if (s && b) {
+      var r = b.getBoundingClientRect();
+      s.style.top = Math.round(r.bottom + 6) + "px";
+      s.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
       s.classList.add("show");
     }
   }
@@ -5899,6 +6222,8 @@
       applyZoom();
       renderList();
     };
+    // subtabs 行右端「✕ 取消勾选(N)」：一键清全部勾选（显隐/计数在 renderActive 里同步）
+    $("btnClearSel").onclick = clearSelAll;
     var reload = function () {
       // **故意不 bumpImg**：换号 = 换 URL = 手机缓存里没有这个新地址 = 一屏几十张缩略图
       // 全部 200 全量重下（实测一张 thumb 26KB，一屏就是大几百 KB）。
@@ -6253,7 +6578,13 @@
     // ⚠️ 编号模式**不能边打边筛**：区间语法有中间态（A → A1 → A1~），
     // 一路 renderList() 会让列表来回闪。所以打字时只更新下面那行写法提示，
     // 提交走回车 / 失焦（见 commitQ）。桌面端的编号表达式也是"输完点确定"才生效，口径一致。
+    // 清空 ✕：有字才露。点它=清值 + 走一遍 input 链路（列表复原、联想收起），焦点还给框
+    var syncQWipe = function () {
+      $("qWipe").hidden = !$("q").value;
+    };
+    syncQWipe();
     $("q").oninput = function () {
+      syncQWipe();
       if (state.scope === "code") {
         updateQHint($("q").value);
         return;
@@ -6273,6 +6604,12 @@
       if (state.scope === "code") {
         commitQ();
       }
+    };
+    $("qWipe").onclick = function () {
+      $("q").value = "";
+      $("q").focus();
+      // dispatch 一发 input（带 bubbles）：列表/提示全走既有的 oninput 链路
+      $("q").dispatchEvent(new Event("input", { bubbles: true }));
     };
     $("pagePrev").onclick = function () {
       if (state.page > 0) {
@@ -6344,6 +6681,22 @@
       // 不然点一下商品就把填了一半的新建表单换成那个商品的详情，输入全丢
       if (document.body.classList.contains("drawer") && $("screen-new").classList.contains("show")) {
         return; // 交给 document 那层的"点面板外面就收起"
+      }
+      // 操作列两颗按钮（2026-11-27）：先于勾选/编辑分发 —— 点了不进详情、不改勾选。
+      var tobHit = e.target.closest("[data-tob]");
+      if (tobHit) {
+        turnToB(num(tobHit.dataset.tob));
+        return;
+      }
+      var opStatusHit = e.target.closest("[data-opstatus]");
+      if (opStatusHit) {
+        var osId = num(opStatusHit.dataset.opstatus);
+        var osRow = opStatusHit.closest("tr[data-id]");
+        var osP = findProduct(osId);
+        if (osP && osRow) {
+          toggleStatus(osP, osRow);
+        }
+        return;
       }
       // 宽屏勾选列/勾选圈（2026-11-24）：先于一切分发 —— 点了只切换勾选，
       // 不进详情、不算「改一个值」的第一下（那两套选中态互不相干）
@@ -7022,13 +7375,18 @@
     $("nkSet").onclick = function () {
       enterNewScreen(true);
     };
-    $("nkCancel").onclick = closeKindSheet;
-    // 点遮罩空白处 = 取消（下缘那条按点击位置判：点在面板上、而面板本身不是 target 就不算）
-    $("newKindSheet").onclick = function (e) {
-      if (e.target === $("newKindSheet")) {
-        closeKindSheet();
+    // 小菜单没有遮罩层：点菜单和「＋」以外的任何地方就收。pointerdown 比 click 先跑，
+    // 「＋」本身不放行 —— 那一下的 click 会让 onclick 正常走（菜单开着时再点＋仍是开，同旧行为）。
+    document.addEventListener("pointerdown", function (e) {
+      var s = $("newKindSheet");
+      if (!s || !s.classList.contains("show")) {
+        return;
       }
-    };
+      if (s.contains(e.target) || (e.target.closest && e.target.closest("#btnNew"))) {
+        return;
+      }
+      closeKindSheet();
+    });
     // ===== 套装（可整体移除）===== 新建套装的子编号块：按钮/回车都加，✕ 删
     $("nSetAddBtn").onclick = addNewSetChild;
     $("nSetAdd").onkeydown = function (e) {
@@ -7094,6 +7452,12 @@
     };
     $("nCode").oninput = checkNewCode;
     $("nCode").onblur = checkNewCode;
+    // 编号框的 ✕：清空后红字提示也一并收掉，焦点留在框里接着打
+    $("nCodeWipe").onclick = function () {
+      $("nCode").value = "";
+      checkNewCode();
+      $("nCode").focus();
+    };
     // 售价一动，「比合计」跟着重算（套装形态才有那两行，普通商品时无副作用）
     $("nSale").oninput = renderNewSetSum;
     // 新建页的名称同样不许有空格（导入是按空白分列的）

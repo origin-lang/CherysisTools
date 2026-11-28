@@ -299,7 +299,9 @@ function keywordMemo(raw) {
     const kw = k.trim().toLowerCase();
     // raw 原样留着：scope=编号 时要把它当区间表达式解析（不能拿小写化的那份，
     // 编号大小写虽然无所谓，但「原文」跟「匹配用的串」该分开就分开）
-    _kwParsed = { raw: k.trim(), kw, digits: kw.replace(/\D/g, "") };
+    // 名称档空格 = 或者（OR，2026-11-26 老板定的语义，与手机版同口径）：
+    // 「蓝色 手链」= 名称含蓝色或含手链都显示。只改名称档，「全部」的拼句玩法不动。
+    _kwParsed = { raw: k.trim(), kw, digits: kw.replace(/\D/g, ""), nameTerms: kw.split(/[\s\u3000]+/).filter(Boolean) };
   }
   return _kwParsed;
 }
@@ -389,8 +391,16 @@ function matchKeyword(p, q) {
   if (!q.kw) {
     return true;
   }
+  if (kwScope === "name") {
+    // 名称档：空格分开的词**任一命中就显示**（OR）。单词时跟原来一个样。
+    return q.nameTerms.some((t) =>
+      String(cellValue(p, "name") ?? "")
+        .toLowerCase()
+        .includes(t),
+    );
+  }
   if (kwScope !== "all") {
-    // 第 ① 类单列（名称/系列）：只在这一列里找子串。大小写不敏感。
+    // 第 ① 类单列（系列）：只在这一列里找子串。大小写不敏感。
     // 不用去零兜底：选了别的列还去编号里兜一遍纯粹是添乱，会冒出对不上的行。
     return String(cellValue(p, kwScope) ?? "")
       .toLowerCase()
@@ -582,7 +592,7 @@ function filteredProducts() {
       }
       return r * sortDir;
     });
-    return out;
+    return nameHitsOrder(out, kw);
   }
   const coll = new Intl.Collator("zh-Hans-CN");
   const keyed = out.map((p) => {
@@ -611,7 +621,26 @@ function filteredProducts() {
     }
     return r * sortDir;
   });
-  return keyed.map((x) => x.p);
+  return nameHitsOrder(keyed.map((x) => x.p), kw);
+}
+
+/** 名称搜索排序（2026-11-27 老板）：命中词数多的排前面；平手保持原顺序 ——
+ *  默认档原顺序就是编号字典序（parseCodeTok 那套），换了库存/售价等排序平手就按那个排。
+ *  sort 现在是稳定排序，平手不会打乱上层排好的次序；手机版 filtered() 同一口径。 */
+function nameHitsOrder(list, kw) {
+  if (kwScope !== "name" || !kw.nameTerms || !kw.nameTerms.length) {
+    return list;
+  }
+  const hits = new Map();
+  for (const p of list) {
+    const low = String(p.name ?? "").toLowerCase();
+    let h = 0;
+    for (const t of kw.nameTerms) {
+      if (low.includes(t)) { h++; }
+    }
+    hits.set(p, h);
+  }
+  return list.slice().sort((a, b) => (hits.get(b) ?? 0) - (hits.get(a) ?? 0));
 }
 
 function lowStock(p) {
@@ -1282,6 +1311,7 @@ function renderListBody(list) {
               <button class="mini-btn" data-s-act="toggle" data-code="${esc(p.code)}" data-id="${p.id}" title="${starred ? "取消星标" : "标记星标（直播排品备选同用）"}">${starred ? "★" : "☆"}</button>
               <button class="mini-btn" data-p-act="copy" data-id="${p.id}" title="复制完整名称">📋</button>
               <button class="mini-btn" data-p-act="stockin" data-id="${p.id}" title="补货入库">📦</button>
+              ${Number(p.kind) !== 1 ? `<button class="mini-btn" data-p-act="tob" data-id="${p.id}" title="把编号改成 B 段下一个空号（图片文件夹一起改名，弹窗确认；一次只转一个）">⟳转B</button>` : ""}
               <button class="mini-btn btn-danger" data-p-act="del" data-id="${p.id}" title="删除(含记录)">🗑</button>
             </td>`);
       }
@@ -5651,6 +5681,8 @@ function onProductAct(e) {
     openStockIn(product);
   } else if (act === "status") {
     post({ type: "setStatus", id, status: Number(btn.dataset.status) });
+  } else if (act === "tob") {
+    turnToBCode(product);
   } else if (act === "clearimg") {
     confirmBox(
       `确认清空 ${product.code} 的图片文件夹？（文件会真的删除）`,
@@ -5668,4 +5700,35 @@ function onProductAct(e) {
       }
     });
   }
+}
+
+/**
+ * 转B系列（2026-11-28 老板加）：操作列那颗「⟳转B」。把这一个商品的编号改到 B 段下一个空号，
+ * 图片文件夹由后端 updateProductField 的 code 分支联动改名（renameImageFolder：目标夹有东西
+ * 整单取消，不会覆盖图片）。跟手机网页版 turnToB 同一个接口、同一套确认话术。
+ * 一次只转一个，不批量；套装不转（T 段专用，按钮本来就不显示，这里再兜一道）。
+ */
+function turnToBCode(product) {
+  if (Number(product.kind) === 1) {
+    toast("套装不转B系列（T 段是套装专用）", true);
+    return;
+  }
+  if (/^B/i.test(String(product.code || ""))) {
+    toast(product.code + " 已经是 B 段编号", true);
+    return;
+  }
+  const to = nextAvailableCode("B");
+  if (!to) {
+    toast("B 段的号用满了（B001~B9999）", true);
+    return;
+  }
+  confirmBox(
+    `是否转成 ${to}（包含图片文件夹）？\n\n原编号 ${product.code} → ${to}；图片文件夹会一起改名。目标编号下若已有图片会取消本次转换。`,
+  ).then((ok) => {
+    if (!ok) {
+      return;
+    }
+    post({ type: "updateProductField", id: product.id, field: "code", value: to });
+    toast("已提交转B：" + product.code + " → " + to);
+  });
 }
