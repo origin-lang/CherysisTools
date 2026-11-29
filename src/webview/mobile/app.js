@@ -1637,9 +1637,10 @@
       '">' +
       (off ? "已下架" : "在售") +
       "</span></td>" +
-      // 操作列（2026-11-27 老板加）：上下架 + 转B，两颗按钮放一起。宽屏才露（CSS 跟 selcol 同断点，
-      // 手机上表格已经够挤，状态格那颗胶囊照旧能点，不亏）。两颗都跟状态格共用 toggleStatus / turnToB。
+      // 操作列（2026-11-27 老板加，2026-11-29 补删除）：上下架 + 转B + 删除，三颗按钮放一起。
+      // 宽屏才露（CSS 跟 selcol 同断点，手机上表格已经够挤，状态格那颗胶囊照旧能点，不亏）。
       // 转B：套装不显示 —— 后端禁止 T 段跨类型改号，给了也是点了被拒。
+      // 删除：套装也显示（后端 deleteProduct 自带备份 + 清图片夹 + 套装引用汇总），确认在 deleteOneProduct。
       '<td class="opcol">' +
       '<button type="button" class="opStatusBtn' +
       (off ? " off" : "") +
@@ -1658,6 +1659,9 @@
           '<svg class="tobIco" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
           '<path d="M13.6 8A5.6 5.6 0 1 1 8 2.4"/><path d="M8 0.6 8 4.3 11.4 2.4Z" fill="currentColor" stroke="none"/>' +
           "</svg>转B</button>") +
+      '<button type="button" class="delBtn" data-del="' +
+      p.id +
+      '" title="删除这件商品（图片文件夹一起删，弹窗二次确认）">删除</button>' +
       "</td>" +
       "</tr>"
     );
@@ -3009,7 +3013,7 @@
    * 代价：`«` / `»`（第一页 / 最后一页）撤了 —— 跳页还在（收进中间那颗），只是"一键到末页"要多点一下。
    * 条数（第 X–Y 条 · 共 N 条）不写在这儿了：内容区顶上小 tab 那一行的右边已经有
    * 「筛出来的 / 一共多少条」，同一件事写两遍反而像两个数。
-   * ≤1 页：整条 hidden，两颗悬浮圆钮也 hidden（只有一页还摆"上一页/下一页"是干扰）。
+   * ≤1 页：分页胶囊整条 hidden（跳页和两颗圆钮一起藏；总数看页签行那格 #count）。
    *
    * ⚠️ `total` 只用来写悬停提示（手机上没悬停，主要是桌面端鼠标停上去能看到总数）。
    */
@@ -6095,6 +6099,7 @@
     "screen-live": 1,
     "screen-purchase": 1,
     "screen-purchase-detail": 1,
+    "screen-pb": 1, // 板子屏（2026-11-29 老板：宽屏跟手机一样大小，别全屏）
     "screen-tools": 1,
     "screen-retcheck": 1,
     "screen-export": 1,
@@ -6682,7 +6687,15 @@
       if (document.body.classList.contains("drawer") && $("screen-new").classList.contains("show")) {
         return; // 交给 document 那层的"点面板外面就收起"
       }
-      // 操作列两颗按钮（2026-11-27）：先于勾选/编辑分发 —— 点了不进详情、不改勾选。
+      // 操作列三颗按钮（2026-11-27，删除 2026-11-29）：先于勾选/编辑分发 —— 点了不进详情、不改勾选。
+      var delHit = e.target.closest("[data-del]");
+      if (delHit) {
+        var delP = findProduct(num(delHit.dataset.del));
+        if (delP) {
+          deleteOneProduct(delP);
+        }
+        return;
+      }
       var tobHit = e.target.closest("[data-tob]");
       if (tobHit) {
         turnToB(num(tobHit.dataset.tob));
@@ -7375,6 +7388,17 @@
     $("nkSet").onclick = function () {
       enterNewScreen(true);
     };
+    // 第三项「快速记一笔」（2026-11-29 老板定的，琥珀色）：跳板子屏（#screen-pb 独立屏，
+    // 2026-11-29 甲方案：快速记一笔是「其他界面」，不抢「进货」格——show() 对未知屏默认亮「商品」）。
+    // 2026-11-29 二轮老板：不弹弹层 —— 要记的点右下角悬浮＋号。
+    $("nmQuick").onclick = function () {
+      closeKindSheet();
+      show("screen-pb");
+      invoke("purchaseList");
+      if (window.Cherysis.pbQuickNote) {
+        window.Cherysis.pbQuickNote();
+      }
+    };
     // 小菜单没有遮罩层：点菜单和「＋」以外的任何地方就收。pointerdown 比 click 先跑，
     // 「＋」本身不放行 —— 那一下的 click 会让 onclick 正常走（菜单开着时再点＋仍是开，同旧行为）。
     document.addEventListener("pointerdown", function (e) {
@@ -7539,6 +7563,25 @@
     /** 库里一共多少款（导出屏「全部 N」用它；不受筛选影响） */
     totalCount: function () {
       return state.products.length;
+    },
+    /** 按编号查商品（不分大小写；查不到返回 null）—— 进货板/独立功能文件用（2026-11-29） */
+    productByCode: function (code) {
+      var c = String(code || "").trim().toUpperCase();
+      for (var i = 0; i < state.products.length; i++) {
+        if (String(state.products[i].code || "").trim().toUpperCase() === c) {
+          return state.products[i];
+        }
+      }
+      return null;
+    },
+    /** 算一个当前没被占用的空号（纯计算，不碰任何输入框）—— 进货板建档弹层预填编号用 */
+    suggestCode: function (prefix) {
+      return computeFreeCode(String(prefix || "A")) || "";
+    },
+    /** 售价等级规则清单（[{grade,label,expr}]）—— 进货板建档弹层的等级下拉跟
+     *  新建商品页同一份（fillGradeSelect 的数据源），默认「自定义」那边自己拼 */
+    gradeOptions: function () {
+      return (state.rules || []).slice();
     },
     /** 现在有没有筛选条件（排序不算）—— 导出屏据此禁用「当前筛选」 */
     filterActive: function () {

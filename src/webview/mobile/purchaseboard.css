@@ -1,0 +1,478 @@
+/* ===== 进货板：「补货 · 进货」新首页（2026-11-29 一期，老板拍板） =====
+
+   改造口径（老板逐条定的）：
+   · 进货屏默认进来不再是「进货单列表」，而是**板子**：页签两个 ——
+     「补货」= 持续缺货清单（跨单聚合、拿够自动退场），
+     「进货」= 未建档新品卡片（现场记的，不按日期、一直挂着，建档后转走）。
+   · 旧的两格页签（进货单 / 补货跟踪）藏掉但**不删**：
+     「进货单」整块（含月历 + 历史账）从右上角「日历 ›」进，
+     「补货跟踪」（快递缺件）从「缺件 ›」进 —— restock.js / purchase.js 一行没动。
+   · 商品总数 #count 留在页签行原位（2026-11-29 老板：别跟页码放一起）。
+   · 独立文件老规矩：骨架在 index.html、逻辑在 purchaseboard.js、样式在这儿；
+     想整体摘掉：删 purchaseboard.css/.js 两行引入 + #screen-purchase 里 pb* 那几块 +
+     本文件最上面两条 display:none —— 旧进货单原样复活。
+   ⚠️ 新增 input/textarea 字号一律 ≥16px（iOS 聚焦 <16px 的框会把整页放大，屡犯）。 */
+
+/* 旧两格页签 #purchTabs 彻底交还 restock.js/purchase.js（2026-11-29 甲方案：板子独立屏，
+   purchaseboard 不再碰它的显隐 —— 底部进货进来旧屏原样）。 */
+
+/* 商品总数 #count 回页签行原位（2026-11-29 老板：总数别跟页码放一起，挪回来），本文件不再管它。 */
+
+/* ---------- 顶栏：标题 + 右上两个入口 ---------- */
+/* ⚠️ .pb-bar 是 flex：[hidden] 必须显式补 display:none（.pager/.pgfab 栽过的同款） */
+.pb-bar[hidden] {
+  display: none;
+}
+/* 页签 nav 复用 purchase.css 的 .p-tabs —— 它自带样式，hidden 也要显式补 */
+#pbTabs[hidden] {
+  display: none;
+}
+.pb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 4px;
+}
+.pb-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+.pb-links {
+  display: flex;
+  gap: 4px;
+}
+/* 裸文字按钮（跟顶栏图标同思路：无框无底，品牌绿） */
+.pb-link {
+  min-height: 0;
+  padding: 8px 6px;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+/* ---------- 旧块的返回条（日历 / 缺件 进去后顶部那行） ---------- */
+.pb-backbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 0.5px solid var(--line);
+}
+.pb-backbar[hidden] {
+  display: none;
+}
+.pb-back {
+  min-height: 0;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--brand);
+  font-size: 14px;
+}
+.pb-bk-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+
+/* ---------- 补货：持续缺货清单 ---------- */
+.pb-list {
+  padding: 6px 10px 18px;
+}
+/* 一行缺货：小图 + 编号/名称 + 缺口 + 「＋到货」（2026-11-29 老板：原「记拿」看不懂） */
+.pb-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 6px;
+  border-bottom: 0.5px solid var(--line);
+}
+.pb-row:last-child {
+  border-bottom: none;
+}
+.pb-thumb {
+  position: relative;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pb-thumb .noph {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.pb-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pb-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* 进货行里「点小图换照片」的点击区：裹住 46px 小图 */
+.pb-thumbw {
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.pb-code {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.pb-name {
+  font-size: 14px;
+  color: var(--fg);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pb-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pb-sub b {
+  color: var(--danger);
+  font-weight: 700;
+}
+/* ⚠️ 类名曾叫 .pb-take，跟记拿弹层的 `sheet pb-take` 撞车 —— 白底面板继承按钮绿底，
+   整层全绿（2026-11-29 老板抓的「点开全绿太丑」就是它）。改名 .pb-takebtn 收场。 */
+/* 「＋到货」纯文字（2026-11-29 老板：跟「建档」一样去框，绿字） */
+.pb-takebtn {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 9px 6px;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pb-takebtn:active {
+  opacity: 0.75;
+}
+/* 空态：一行灰字，不留一片白 */
+.pb-empty {
+  padding: 26px 14px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+/* 今天补齐的折叠区 */
+.pb-done {
+  margin-top: 10px;
+}
+.pb-done summary,
+.pb-arched summary {
+  /* 折叠条的展开/收起图标（details 原生 marker 被全局样式吃掉了，自己画 ▸/▾） */
+  display: flex;
+  align-items: center;
+  padding: 8px 6px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.pb-done summary::-webkit-details-marker,
+.pb-arched summary::-webkit-details-marker {
+  display: none;
+}
+.pb-done summary::before,
+.pb-arched summary::before {
+  content: "▸";
+  flex: 0 0 auto;
+  width: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+details[open].pb-done > summary::before,
+details[open].pb-arched > summary::before {
+  content: "▾";
+}
+.pb-done .pb-row {
+  border-bottom: 0.5px dashed var(--line);
+}
+/* 已完成区里的小日期分组标题 */
+.pb-day {
+  margin: 8px 6px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- 进货：未建档新品（2026-11-29 三轮：删除改左滑——老板嫌常驻 ✕ 碍眼；
+   电脑端鼠标悬停行尾才浮出 ✕。手势只认横向：|dx|>|dy| 才算滑，不抢纵向滚动） ---------- */
+/* 建档按钮：纯文字（2026-11-29 五轮老板「清空纯文字」后连建档案也要去框，绿色文字即可） */
+.pb-arch {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 9px 6px;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pb-arch:active {
+  opacity: 0.75;
+}
+.pb-swipe {
+  position: relative;
+  overflow: hidden;
+}
+/* 底下露出的删除钮：行没滑开时被滑动层盖住 */
+.pb-swipedel {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  right: 0;
+  width: 72px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+/* 滑动层：不透明底色遮住红钮；展开/回弹走 transition，跟手拖动时关掉 */
+.pb-swipe > .pb-row {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
+  transition: transform 0.18s ease-out;
+}
+.pb-swipe.dragging > .pb-row {
+  transition: none;
+}
+.pb-swipe > .pb-row[style*="translate"] {
+  /* 拖动中无所谓，展开态由 js 直接写 transform */
+}
+/* 「＋ 快速记一笔」从页签底下的大按钮改成右下角悬浮圆钮
+   （2026-11-29 老板：跟直播拍品那边一样）。规格照抄 .lv-fab。
+   ⚠️ 只在**窄屏**给屏挂 position:relative（fab 的定位父级）：宽屏（≥820）抽屉屏是
+   position:fixed，这里若无条件写 relative 会把它覆盖掉 —— 抽屉被挤进文档流滚出屏幕，
+   电脑浏览器点「进货」就一片空白（2026-11-29 老板实测踩到）。宽屏 fixed 本身就是
+   absolute 后代的包含块，不用 relative。 */
+@media (max-width: 819px) {
+  #screen-purchase,
+  #screen-purchase-detail,
+  #screen-pb {
+    position: relative;
+  }
+}
+.pb-fab {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 14px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  min-height: 0;
+  padding: 0;
+  color: #fff;
+  background: var(--brand);
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(35, 168, 132, 0.35);
+}
+.pb-fab svg {
+  width: 26px;
+  height: 26px;
+}
+.pb-fab:active {
+  transform: scale(0.95);
+}
+.pb-fab[hidden] {
+  display: none; /* flex 元素的 [hidden] 要显式补（老规矩） */
+}
+/* 「进货」页签最后一行滚到底时别压在圆钮底下 */
+#pbPaneNew .content {
+  padding-bottom: 76px;
+}
+/* 已建档折叠区 */
+.pb-arched {
+  margin-top: 10px;
+}
+/* summary 右侧的「清空」（2026-11-29 五轮老板：直接写文字，不画框） */
+.pb-archclr {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.pb-archclr:active {
+  opacity: 0.7;
+}
+.pb-arched .pb-row {
+  border-bottom: 0.5px dashed var(--line);
+}
+
+/* ---------- 弹层表单：标题化行（2026-11-29 三轮老板：提示语别写在框里，
+   每行「标签：输入框」—— 看得清哪个框填什么） ---------- */
+.pb-f-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  margin-bottom: 8px;
+}
+.pb-f-lb {
+  flex: 0 0 auto;
+  width: 44px;
+  font-size: 14px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+.pb-f-row input,
+.pb-f-row select {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 16px; /* ⚠️ iOS 聚焦 <16px 的框整页放大，别收 */
+}
+/* 两个短字段并排（进价/售价、件数/等级这类）：行里再分两半 */
+.pb-f-pair {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+}
+.pb-f-pair > input,
+.pb-f-pair > select {
+  min-width: 0;
+}
+
+/* ---------- 行内「这次拿了几件」（2026-11-29 老板：两步弹层砍掉，点＋到货就地填） ---------- */
+.pb-takeinline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--line);
+  background: var(--soft);
+  font-size: 13px;
+  color: var(--muted);
+}
+.pb-takeinline input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 16px; /* ⚠️ iOS 聚焦 <16px 整页放大，别收 */
+  color: var(--fg);
+}
+.pb-takeinline .pb-tkok,
+.pb-takeinline .pb-tkcancel {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pb-takeinline .pb-tkok {
+  color: var(--brand);
+}
+.pb-takeinline .pb-tkcancel {
+  color: var(--muted);
+}
+
+/* ---------- 快速记一笔 sheet ---------- */
+.pb-nt {
+  max-height: 86vh;
+  overflow: auto;
+}
+.pb-nt-row {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px;
+  margin-bottom: 8px;
+}
+.pb-nt-row input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  font-size: 16px; /* ⚠️ 同上，别收 */
+}
+.pb-nt-photo {
+  flex: 0 0 96px;
+  height: 96px;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.pb-nt-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pb-nt-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pb-nt-add {
+  display: block;
+  width: calc(100% - 28px);
+  margin: 4px 14px 0;
+  padding: 13px 0;
+  border: none;
+  border-radius: 12px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.pb-nt-log {
+  padding: 8px 16px 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pb-nt-hint {
+  padding: 0 16px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}

@@ -14,6 +14,10 @@
     <link rel="stylesheet" href="/liveorder.css" />
     <!-- 补货跟踪（客户订单欠货）的样式也单独一份（同理：摘掉就删这三行 + restock.js + 那一屏 + 一个页签） -->
     <link rel="stylesheet" href="/restock.css" />
+    <!-- 进货板（2026-11-29 一期）：「补货 · 进货」新首页的样式。旧进货单/补货跟踪的原样式
+         一行没动 —— 这里只是把旧页签藏掉、加了新板子自己的样式。摘掉就删这行 + 末尾
+         purchaseboard.js 引入 + #screen-purchase 里 pb* 那几块，旧界面原样复活。 -->
+    <link rel="stylesheet" href="/purchaseboard.css" />
     <!-- 扫条码（2026-10-18 晚）：样式一份，摘掉就删这行 + scan.js + 末尾那两行 script，
          再把 restock.js 里调 CherysisScan.open() 的两处去掉。 -->
     <link rel="stylesheet" href="/scan.css" />
@@ -161,7 +165,7 @@
            2026-11-25 老板定稿（甲）：上一页/下一页搬去两侧悬浮圆钮（.pgfab，见下面那两颗），
            底栏只留中间那颗跳页胶囊 —— 它就是原来的跳页下拉（#pageJump），
            外观做成胶囊、选项文字写成「N/M 页」：收起时看到的那行字和点开后的页列表是同一份东西。
-           ≤1 页时整条 hidden + 两颗圆钮也 hidden（renderPager 里控）。
+           ≤1 页：分页胶囊整条 hidden、总数回页签行那格 #count（2026-11-29 老板：总数放回原位）。
            ⚠️ `hidden` 必须配显式 display:none —— .pager 是 flex、.pgfab 也是 flex，
            光靠 [hidden] 的默认样式盖不住（分页条当年就栽在这）。 -->
       <div id="pager" class="pager" hidden>
@@ -732,11 +736,60 @@
          这个功能是**独立的一份**：骨架在这儿、逻辑全在 purchase.js、样式全在 purchase.css。
          想整体摘掉：删这两屏 + 底部 #tabPurchase 那一格 + head 里 purchase.css 与本文件末尾
          purchase.js 两行；app.js 不用动（它只认自己那几屏，不认这里的任何 id）。 -->
+    <!-- ⭐ 板子屏（2026-11-29 甲方案，老板拍板：快速记一笔是「其他界面」）：
+         「补货 · 进货」板子独立成屏，不绑底部 tab（show() 对未知屏默认亮「商品」格——
+         快速记一笔从商品＋菜单发起，高亮留在商品，点了底部「进货」才算进货）。
+         骨架在这儿、逻辑全在 purchaseboard.js、样式全在 purchaseboard.css。 -->
+    <section id="screen-pb" class="screen">
+      <header id="pbBar" class="pb-bar">
+        <span class="pb-title">补货 · 进货</span>
+        <span class="pb-links">
+          <button id="pbBtnOrders" class="pb-link" type="button" title="进货单列表 + 月历（历史账）">日历 ›</button>
+          <button id="pbBtnRestock" class="pb-link" type="button" title="客户订单欠货跟踪">补货跟踪 ›</button>
+        </span>
+      </header>
+      <!-- 板子的两个页签：「补货」=持续缺货清单（跨单聚合，拿够自动退场）；
+           「进货」=未建档新品卡片（现场记的，建档后转走）。样式复用 .p-tabs/.p-tab。 -->
+      <nav id="pbTabs" class="p-tabs">
+        <button id="pbTabRestock" class="p-tab on" type="button">补货</button>
+        <button id="pbTabNew" class="p-tab" type="button">进货</button>
+      </nav>
+      <!-- 补货 pane：持续缺货清单（purchaseboard.js 现画进 #pbRestockList） -->
+      <div id="pbPaneRestock" class="p-pane">
+        <main class="content">
+          <div id="pbRestockList" class="pb-list"></div>
+        </main>
+      </div>
+      <!-- 进货 pane：未建档新品紧凑行；「＋ 快速记一笔」不再占一行大按钮 ——
+           右下角悬浮圆钮 #pbFab（照直播拍品的 .lv-fab，只在进货页签露，paintTabs 控） -->
+      <div id="pbPaneNew" class="p-pane" hidden>
+        <main class="content">
+          <div id="pbNewList" class="pb-list"></div>
+        </main>
+      </div>
+      <!-- 右下角「＋ 快速记一笔」（照直播拍品那颗的规格：56 圆、贴页签栏上、absolute 跟屏走） -->
+      <button id="pbFab" class="pb-fab" type="button" title="快速记一笔" aria-label="快速记一笔" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
+    </section>
+
+    <!-- 「进货 / 补货」旧屏：进货单（月历+历史账）+ 补货跟踪两格页签，purchase.js / restock.js 管。
+         这个功能是**独立的一份**：骨架在这儿、逻辑全在 purchase.js、样式全在 purchase.css。
+         想整体摘掉：删这两屏 + 底部 #tabPurchase 那一格 + head 里 purchase.css 与本文件末尾
+         purchase.js 两行；app.js 不用动（它只认自己那几屏，不认这里的任何 id）。 -->
     <section id="screen-purchase" class="screen">
-      <!-- 顶栏 2026-11-17 晚**整条撤了**（老板：标题不要了、＋ 也不要了）——
-           「进货单 / 补货跟踪」两个页签直接顶到最上面，跟直播屏一个模式（页签包裹整块）。
-           （＋ 快速建今天的单试过一轮撤了：老板「算了还是不要＋了」，日历那条路照旧。）
-           ⚠️ 补货跟踪那格带红色数字（#purchTabRestockBadge），显隐/切换都在 restock.js 里接。 -->
+      <!-- 从板子屏「日历 ›」/「补货跟踪 ›」跨屏跳进来时的返回条（底部进货直接进来时藏） -->
+      <div id="pbBackOrder" class="pb-backbar" hidden>
+        <button id="pbBackOrderBtn" class="pb-back" type="button">‹ 返回</button>
+        <span class="pb-bk-title">进货日历 · 历史账</span>
+      </div>
+      <div id="pbBackRestock" class="pb-backbar" hidden>
+        <button id="pbBackRestockBtn" class="pb-back" type="button">‹ 返回</button>
+        <span class="pb-bk-title">补货跟踪</span>
+      </div>
       <nav id="purchTabs" class="p-tabs">
         <button id="purchTabOrder" class="p-tab on" type="button">进货单</button>
         <button id="purchTabRestock" class="p-tab" type="button">
@@ -816,8 +869,8 @@
                  个数由 purchase.js 的 renderPTabs() 填（plan/live 各自几款）。
                  那颗「＋ 加一行」仍挂在屏幕底部浮动条（见 </main> 后面的 .p-addbar）。 -->
             <div class="p-seg" id="purchaseSeg" role="tablist" aria-label="切换清单">
-              <button id="purchaseTabPlan" class="p-segbtn on" type="button" role="tab">要补的 <span id="pCountPlan">0</span></button>
-              <button id="purchaseTabLive" class="p-segbtn" type="button" role="tab">现场进的 <span id="pCountLive">0</span></button>
+              <button id="purchaseTabPlan" class="p-segbtn on" type="button" role="tab">需补货 <span id="pCountPlan">0</span></button>
+              <button id="purchaseTabLive" class="p-segbtn" type="button" role="tab">采购新货 <span id="pCountLive">0</span></button>
             </div>
             <!-- 「缺货」筛选（2026-10-17 晚，老板："我后面拿到这个进货单的人 肯定要看下缺货的是有哪些…
                  把紧急缺货的自动筛选出来"）。
@@ -860,12 +913,16 @@
            ⭐ 2026-10-17 晚（老板：「加一行不需要了 只需要快速记（纯绿色）」）：**每页只露一颗** ——
              「要补的」→ 只有「快速记」（纯绿通栏）；「现场进的」→ 只有「＋ 记一笔」。
              两颗 DOM 都留着，由 purchase.js 的 renderPTabs 按页 hidden（现场那页只有「记一笔」能加新货行）。 -->
-      <div class="p-addbar">
-        <button id="purchaseAddRow" class="primary" type="button" aria-label="加一行">＋ 加一行</button>
-        <!-- 快速记数（2026-10-17）：老板"我 33 号的时候就想加一加一…很多缺少是一个个的数出来看订单"。
-             只在「要补的」那页露（现场新货行没有"需"，那个面板记的就是需）。 -->
-        <button id="purchaseQuickBtn" class="qc-open" type="button">快速记</button>
-      </div>
+      <!-- 右下角「＋」悬浮钮（2026-11-29 老板：快速记和记一笔都收进＋，像直播拍品那样）：
+           按页变行为——「需补货」页点它=弹快速记面板；「采购新货」页点它=加一行新货。
+           原 .p-addbar 两颗通栏按钮（purchaseQuickBtn/purchaseAddRow）撤了。
+           ⚠️ fab 定位父级：窄屏 relative 在 purchaseboard.css 的 @media 819 里、宽屏抽屉 fixed 自带。 -->
+      <button id="pdFab" class="pb-fab" type="button" title="快速记 / 记一笔" aria-label="快速记或记一笔">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
     </section>
 
     <!-- 「复制清单 / 导出 Excel」弹层（2026-10-16）：顶栏那颗图标点开的。
@@ -916,6 +973,9 @@
     <div id="newKindSheet" class="nk-menu" role="menu" aria-label="新建什么">
       <button id="nkNormal" class="nk-mi" type="button">新建普通商品<span class="nk-mi-s">A 段编号</span></button>
       <button id="nkSet" class="nk-mi" type="button">新建套装 / 套餐<span class="nk-mi-s">T 段编号</span></button>
+      <!-- 第三项（2026-11-29 老板定的）：琥珀色区分 + 小字注释「进货/补货」兜底（怕别人不知道是干嘛的）。
+           点了跳进货屏、直接开「快速记一笔」弹层 —— 接线在 app.js（跟 nkNormal/nkSet 排一起）。 -->
+      <button id="nmQuick" class="nk-mi amber" type="button">快速记一笔<span class="nk-mi-s">进货 / 补货</span></button>
     </div>
 
     <!-- 快速记数面板（2026-10-17）：老板给的原型是"输 33 → 点 + → 我填多少个"。
@@ -947,6 +1007,89 @@
           <div id="qcStat" class="qc-stat"></div>
           <div id="qcLog" class="qc-log"></div>
         </div>
+      </div>
+    </div>
+
+
+    <!-- 建档弹层（purchaseboard.js）：进货屏「进货」页签行上的「建档 ›」。
+         2026-11-29 二轮重画：不跳商品模块的新建页，就地填就地建。三轮加：表单标题化 +
+         售价、等级两个框（等级默认「自定义（售价手动定）」，跟新建商品页同一份选项，
+         app.js 的 gradeOptions 供的）。编号自动取 A 段空号（可改），照片可点重拍。
+         点「建档」：件数→期初库存、进价→进价、照片自动变商品图、行转正进「已建档」。 -->
+    <div id="pbArchSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="建档">
+      <div class="sheet">
+        <div class="sheetbar">
+          <button id="pbArCancel" class="qc-cancel" type="button">取消</button>
+          <span class="sheet-title">建档</span>
+          <!-- 确定放右上（2026-11-29 五轮老板：底部通栏大按钮撤掉） -->
+          <button id="pbArOk" class="qc-done" type="button">确定</button>
+        </div>
+        <div class="pb-nt-row">
+          <button id="pbArPhoto" class="pb-nt-photo" type="button" title="点这张照片可以重拍">无照片</button>
+          <div class="pb-nt-main">
+            <div class="pb-f-row" style="padding:0">
+              <span class="pb-f-lb">编号</span>
+              <input id="pbArCode" type="text" placeholder="自动取的空号，可改" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="8" aria-label="编号" />
+            </div>
+            <div class="pb-f-row" style="padding:0">
+              <span class="pb-f-lb">名称</span>
+              <input id="pbArName" type="text" placeholder="这款叫什么" autocomplete="off" aria-label="名称" />
+            </div>
+          </div>
+        </div>
+        <div class="pb-f-row">
+          <span class="pb-f-lb">进价</span>
+          <div class="pb-f-pair">
+            <input id="pbArCost" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" aria-label="进价" />
+          </div>
+          <span class="pb-f-lb">件数</span>
+          <div class="pb-f-pair">
+            <input id="pbArQty" type="number" inputmode="numeric" min="1" step="1" placeholder="1" aria-label="件数" />
+          </div>
+        </div>
+        <div class="pb-f-row">
+          <span class="pb-f-lb">售价</span>
+          <div class="pb-f-pair">
+            <input id="pbArSale" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" aria-label="售价" />
+          </div>
+          <span class="pb-f-lb">等级</span>
+          <div class="pb-f-pair">
+            <select id="pbArGrade" aria-label="等级"></select>
+          </div>
+        </div>
+        <p class="pb-nt-hint">件数进期初库存、照片自动变商品图；等级选了规则定价时，售价会按规则算（选「自定义」就用手填的售价）。</p>
+      </div>
+    </div>
+
+    <!-- 快速记一笔弹层（purchaseboard.js）：进货屏「进货」页签右下角＋号。
+         2026-11-29 三轮：表单标题化（标签在框外）；「记下」成功**当场关层**（老板定的，
+         不再留着一口气记好几笔）。照片 + 名称 + 进价 + 件数 → kind=1 现场新货行挂今天的进货单。 -->
+    <div id="pbNoteSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="快速记一笔">
+      <div class="sheet pb-nt">
+        <div class="sheetbar">
+          <button id="pbNtCancel" class="qc-cancel" type="button">取消</button>
+          <span class="sheet-title">快速记一笔</span>
+          <button id="pbNtDone" class="qc-done" type="button">完成</button>
+        </div>
+        <div class="pb-nt-row">
+          <button id="pbNtPhoto" class="pb-nt-photo" type="button">📷<span>拍照</span></button>
+          <div class="pb-nt-main">
+            <div class="pb-f-row" style="padding:0">
+              <span class="pb-f-lb">名称</span>
+              <input id="pbNtName" type="text" placeholder="这款叫什么" autocomplete="off" aria-label="名称" />
+            </div>
+            <div class="pb-f-row" style="padding:0">
+              <span class="pb-f-lb">进价</span>
+              <input id="pbNtCost" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" aria-label="进价" />
+            </div>
+          </div>
+        </div>
+        <div class="pb-f-row">
+          <span class="pb-f-lb">件数</span>
+          <input id="pbNtQty" type="number" inputmode="numeric" min="1" step="1" placeholder="1" aria-label="件数" />
+        </div>
+        <button id="pbNtAdd" class="pb-nt-add" type="button">记下</button>
+        <p class="pb-nt-hint">先记着，不用马上建档 —— 建档时编号自动取 A 段空号，照片直接变商品图。</p>
       </div>
     </div>
 
@@ -1314,6 +1457,10 @@
     <!-- 补货跟踪（客户订单欠货）：同样独立、同样必须排在 app.js 之后。
          它接的是「进货」屏里的第二个页签，进货单那边一行都不用改。 -->
     <script src="/restock.js"></script>
+    <!-- 进货板（2026-11-29 一期）：「补货 · 进货」新首页。排在 restock.js **之后**：
+         起手要压掉 restock.js init 可能恢复的旧页签状态（默认落在新板子上），
+         同样必须排在 app.js 之后（window.Cherysis 接缝先建好）。 -->
+    <script src="/purchaseboard.js"></script>
     <!-- 扫条码（2026-10-18 晚）：zxing 单文件先加载（挂到 window.ZXing），scan.js 再读它。
          ⚠️ 顺序不能反 —— scan.js 里 `window.ZXing.BrowserMultiFormatReader` 是直接取的。
          336KB，只在第一次用扫码时才会真正被解析到解码那一步（浏览器缓存住就好）。 -->

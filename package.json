@@ -112,7 +112,7 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run compile && pnpm run check:parity && pnpm run check:webserver && pnpm run check:server && pnpm run check:mobile",
+    "vscode:prepublish": "node scripts/prepublish-gate.cjs",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "pnpm run compile && pnpm run lint && pnpm run check:parity && pnpm run check:webserver && pnpm run check:server && pnpm run check:mobile && pnpm run check:longtask",
@@ -124,6 +124,7 @@
     "check:package": "node scripts/check-package.cjs",
     "test": "vscode-test",
     "package": "vsce-pnpm package && pnpm run check:package",
+    "package:fast": "node scripts/pkg-fast.cjs",
     "serve": "node out/server/index.js",
     "check:webserver": "node scripts/check-webServerTool.cjs"
   },

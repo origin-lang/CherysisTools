@@ -310,46 +310,10 @@
   color: #fff;
   font-size: 14px;
 }
-/* 「＋ 加一行」的**新家**：屏幕底部的浮动条（2026-10-16 晚，老板挑的 A 档「脚悬浮」）。
-   ⚠️ 做法是**当 .screen 里最后一个 flex 孩子（真占位）**，不是 absolute 盖上去：
-     ① 永远在拇指位、一次不用滚；② 不会盖住列表最后一行 / 汇总行 / 整单备注；
-     ③ **不用给 #screen-purchase-detail 加 position:relative** —— 商品详情页那条浮动底条栽过
-        （见 style.css 里那段注释：给屏加 position 会盖掉宽屏抽屉模式下的 fixed，
-         详情页在电脑上就落回文档流、渲染不出来）。
-   高度 = 8 + 44(--tap) + 8 ≈ 60px ≈ 一行商品（56px）→ 老板已经知道代价就是"一屏少一行"。 */
-.p-addbar {
-  flex: none;
-  display: flex;
-  gap: 8px;
-  padding: 8px var(--pad);
-  background: var(--card);
-  border-top: 1px solid var(--line);
-}
-.p-addbar button {
-  /* 通栏（用 flex 撑开，不写 width:100% —— 免得跟 box-sizing 打架） */
-  flex: 1 1 auto;
-}
-/* 底栏那颗「快速记」（2026-10-17，老板"我 33 号的时候就想加一加一…一个个数出来看订单"）：
-   2026-10-17 晚老板又说「加一行不需要了 只需要快速记（纯绿色）」→ 它现在是**「要补的」那页唯一的一颗**，
-   所以：① 占满整条（不再定宽 92px）；② **实心品牌绿 + 白字**（纯绿，跟「完成」同一档读法）。
-   ⚠️ 「＋ 加一行」那颗**没删**（现场那页还得靠它加新货行），只是按页露（renderPTabs 里置 hidden）——
-      所以 `.p-addbar button` 那条 `flex: 1 1 auto` 还在，这里必须显式写清楚"我也吃满"。
-   ⚠️ 白字而不是 --fg：`--brand` 在深色模式下不换色，白字两边都够对比。 */
-.p-addbar .qc-open {
-  flex: 1 1 auto;
-  width: auto;
-  height: var(--tap);
-  min-height: 0;
-  border-color: var(--brand);
-  background: var(--brand);
-  color: #fff;
-}
-/* ⚠️ 显式写 [hidden]：`.p-addbar` 是 flex，浏览器给 [hidden] 的那条盖不住按钮
-   （两颗都要写：快速记在现场页收、加一行在要补页收） */
-.p-addbar .qc-open[hidden],
-.p-addbar #purchaseAddRow[hidden] {
-  display: none;
-}
+/* 「＋ 加一行」的旧家（屏幕底部浮动条 .p-addbar）已撤（2026-11-29 老板：
+   快速记和记一笔都收进右下角＋ #pdFab，像直播拍品那样）——
+   ⚠️ 注意：fab 的定位父级在窄屏要 relative、宽屏抽屉是 fixed 自带包含块
+   （给屏加 position 的坑见 style.css：宽屏 fixed 会被盖掉），见 purchaseboard.css @media 819。 */
 
 /* ---------- 快速记数面板（2026-10-17 晚） ----------
    老板原话："输入 33 然后边上按钮 + 然后我填多少个" —— 一行三格：编号 / 件数 / 加上。
@@ -1164,4 +1128,37 @@
 .p-csclose {
   width: 100%;
   margin-top: 10px;
+}
+
+/* ---------- 2026-11-29 老板：进货单首页按钮全部去框纯文字 ----------
+   月历 ‹ › = 黑字；单卡「删除」= 红字，「打开填写」/「新建这天的单」= 绿字。
+   ⚠️ 全局 button{min-height:var(--tap)} 顶着，纯文字钮要显式 min-height:0。 */
+/* ⚠️ 选择器必须带 button：button.primary / button.mini 特异性 (0,1,1) 比 .po-open (0,1,0) 高，
+   光写 .po-open 会被绿底盖掉（2026-11-29 E2E 逮到）。 */
+.p-calnav button.mini,
+button.po-del,
+button.po-open {
+  min-height: 0;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.p-calnav button.mini {
+  color: var(--fg);
+  font-size: 18px; /* ‹ › 大一点好点 */
+}
+button.po-del {
+  color: var(--danger);
+}
+button.po-open,
+.po-act button.po-open {
+  color: var(--brand);
+}
+button.po-open:active,
+button.po-del:active,
+.p-calnav button.mini:active {
+  opacity: 0.7;
 }
