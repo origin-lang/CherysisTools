@@ -257,6 +257,8 @@ export interface ShopDB {
   /** 整张保存：id 为空则新建；**行整表替换**（跟 replaceLivePlan 一个套路）。返回这张单的 id */
   savePurchaseOrder(id: number | null, date: string, note: string, items: PurchaseItemRow[]): number;
   deletePurchaseOrder(id: number): void;
+  /** 一次删掉多张进货单（清空整月用），一个事务里删完，返回删了几张 */
+  deletePurchaseOrders(ids: number[]): number;
   // ===== 补货跟踪（客户订单欠货，2026-10-18）=====
   /** 全部**没删**的跟踪行（新的在前）。行数天然有限（几十到几百），一次读全 */
   listRestock(): RestockRow[];
@@ -1465,6 +1467,21 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
           purchaseOrderDel.run(oid);
         });
         tx();
+      });
+    },
+    deletePurchaseOrders(ids: number[]): number {
+      const list = (ids || []).map(Number).filter((x) => Number.isInteger(x) && x > 0);
+      if (!list.length) return 0;
+      return withRetry(() => {
+        // 一个事务删完：清空整月要么全删、要么一张不动，不留半截
+        const tx = c.transaction(() => {
+          for (const oid of list) {
+            purchaseItemDel.run(oid);
+            purchaseOrderDel.run(oid);
+          }
+        });
+        tx();
+        return list.length;
       });
     },
     // ===== 补货跟踪（客户订单欠货，2026-10-18）=====

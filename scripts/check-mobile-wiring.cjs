@@ -78,6 +78,9 @@ const DYNAMIC_IDS = new Set([
   "retBand",
   // ⚠️ rtFlash 的豁免撤了（2026-10-20 二轮）：顶部绿条方案被否（"点绿太少、感觉没反应"），
   //    绿色改全屏层 #retGreenSheet（骨架在 html 里，受闸门保护）。
+  // 行内到货输入框（purchaseboard.js，2026-11-29 两步弹层撤掉后改成行内展开）：
+  // 点「＋到货」时才由 renderRestock() 现建，index.html 里没有骨架。
+  "pbTkInlineNum",
 ]);
 
 /**

@@ -10,6 +10,7 @@ import { SerialQueue } from "./serialQueue.js";
 import { TaskQueue } from "./taskQueue.js";
 import { startTunnel, type TunnelHandle } from "./tunnel.js";
 import { VisitLog } from "./catalogVisits.js";
+import { takeDownload } from "./dlStore.js";
 import { ensureTlsCert, localHosts } from "./tlsCert.js";
 import { ensureThumb, isArtifactName, listArtifacts, mimeOf, resolveArtifact } from "./liveArtifacts.js";
 import {
@@ -709,6 +710,26 @@ async function main(): Promise<void> {
         const n = ip ? (unlockIp(ip) ? 1 : 0) : unlockAll();
         console.log(n > 0 ? `🔓 已解除封禁（${ip || "全部"}）：放了 ${n} 个` : "🔓 解除请求：名单里没有可解的");
         sendJson(res, 200, { ok: true, unlocked: n, ip });
+        return;
+      }
+
+      // 批量导出的一次性下载（2026-11-29）：zip 暂存在 dlStore 内存里，回包只给一个 key。
+      // 手机浏览器拿这个地址直接下载文件，不再把几十 MB 的 base64 塞进 invoke 回包里硬扛。
+      // 放在门禁 / token 校验之后 —— 下载跟别的接口一样要密码（cookie 自动带）和 token
+      // （token 可走 ?token=，见前端 exportWmCodes）。取走即删，链接只用一次。
+      if (p === "/api/dl") {
+        const it = takeDownload(String(url.searchParams.get("key") || ""));
+        if (!it) {
+          sendJson(res, 404, { ok: false, error: "下载链接已失效或已用过，重新导出一次" });
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": it.buf.length,
+          "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(it.name),
+          "Cache-Control": "no-store",
+        });
+        res.end(it.buf);
         return;
       }
 

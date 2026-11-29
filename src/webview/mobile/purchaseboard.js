@@ -177,7 +177,9 @@
         }
         var g = byDate[d] || (byDate[d] = {});
         var r = g[code] || (g[code] = { code: code, got: 0, date: d });
-        r.got += num(it.need) || num(it.got);
+        // 已完成区显示「实际拿到」：拿优先、需兜底（老数据可能只填了 need 没填 got）。
+        // 超量行 need 保持原值，若按需优先会少显示多拿的那几件。
+        r.got += num(it.got) || num(it.need);
       });
     });
     return Object.keys(byDate)
@@ -485,7 +487,8 @@
     }
   }
   /** 落账：按最早的单优先分配；拿够的单行置 done=1（自动退场），改动的单逐张保存。
-   *  多到的件：全部加到最后一单那行，并把 need 抬到实拿数 → 这行算「拿齐」自动归已完成。 */
+   *  多到的件：全部加到最后一单那行的 got（实拿总数）—— need 保持刚需不变，不跟着抬。
+   *  「需」是当初要补几件，「拿」是实际拿到几件，超量就两个数字不一样，如实记账。 */
   function applyTake(g, n) {
     var touched = {};
     var left = n;
@@ -510,9 +513,9 @@
       last = r.it;
     });
     if (left > 0 && last) {
-      // 多到的件：记进最后一张单的那行，need 跟着抬上去（"需1到5" → 需5拿5，归已完成）
+      // 多到的件：全记进最后一张单那行的「拿到」（实际总数），「需」保持原样不动。
+      // "需1到5" → 需1拿5（不是把需也改成5），这行拿够了归已完成。
       last.got = num(last.got) + left;
-      last.need = num(last.got);
       last.done = 1;
     }
     Object.keys(touched).forEach(function (k) {

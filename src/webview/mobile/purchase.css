@@ -783,9 +783,29 @@
   background: #fff;
   box-shadow: none;
 }
+/* 「回到本月」（左，仅翻别月时）与「清空本月」（右，红字）共用一行。
+   ⚠️ 不用 justify-content:space-between —— 当月态只有「清空」一颗，space-between 会把它
+   放到**起点（左）**（2026-11-29 老板当场逮到）。改用清空 margin-left:auto 推到右边：
+   不管前面有没有「回到本月」，清空永远贴右端、位置不跳。 */
 .p-todayrow {
   margin-top: 6px;
-  text-align: center;
+  display: flex;
+  align-items: center;
+}
+/* 无框纯文字，跟单卡「删除」同款；选择器带 button 压过全局 button{min-height} 和 .mini */
+button.p-clear-month.mini {
+  min-height: 0;
+  margin-left: auto; /* 关键：把清空推到右端，与兄弟数量无关 */
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+}
+button.p-clear-month.mini:active {
+  opacity: 0.7;
 }
 .p-empty {
   margin-top: var(--pad);
@@ -1136,6 +1156,7 @@
 /* ⚠️ 选择器必须带 button：button.primary / button.mini 特异性 (0,1,1) 比 .po-open (0,1,0) 高，
    光写 .po-open 会被绿底盖掉（2026-11-29 E2E 逮到）。 */
 .p-calnav button.mini,
+.p-todayrow button.mini,
 button.po-del,
 button.po-open {
   min-height: 0;
@@ -1149,6 +1170,20 @@ button.po-open {
 .p-calnav button.mini {
   color: var(--fg);
   font-size: 18px; /* ‹ › 大一点好点 */
+  /* 隐形扩热区到 44×44（老板 2026-11-29 选 A）：看着还是原来的裸黑字、无框，
+     但手指按的范围跟日历日期格子同标准，不再常点空。字在 44 方格里居中。 */
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.p-todayrow button[data-cal-today] {
+  color: var(--fg); /* 回到本月：普通字、无框（老板 2026-11-29 要纯文字） */
+  font-size: 13px;
 }
 button.po-del {
   color: var(--danger);

@@ -118,6 +118,31 @@ export function purchaseHandlers(h: HandlerCtx): Record<string, Handler> {
     },
 
     /**
+     * 清空某个月的全部进货单（2026-11-29 老板要的日历页「清空本月」）。
+     * 只按日期前缀删单和明细，不碰商品库/图片夹 —— 跟单张删除同一边界。
+     * month 格式 "YYYY-MM"；只认这个格式，挡住乱传把全部单删光。
+     */
+    purchaseClearMonth(msg) {
+      const month = String(msg.month ?? "").trim();
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        log("❌清空本月：月份格式不对");
+        return;
+      }
+      const ids = db
+        .listPurchaseOrders()
+        .filter((o) => String(o.date || "").slice(0, 7) === month)
+        .map((o) => Number(o.id))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      if (!ids.length) {
+        log(`ℹ${month} 没有进货单可清`);
+        return;
+      }
+      const n = db.deletePurchaseOrders(ids);
+      log(`🗑已清空 ${month} 的 ${n} 张进货单`);
+      postList();
+    },
+
+    /**
      * 进货单「导出 Excel」（2026-10-16 新增）：屏幕上这份清单 → 一张**带图**的 xlsx。
      *
      * 排版口径照抄「商品清单带图导出」（handlers/impexp.ts 的 withImages 分支）：exceljs Workbook、

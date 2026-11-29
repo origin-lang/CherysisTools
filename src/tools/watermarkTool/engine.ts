@@ -240,7 +240,7 @@ export async function applyWatermark(
   p: WmParams,
   fmt: "follow" | "png" | "jpeg",
   srcExt: string,
-  opts?: { sizeScale?: number; jpegQuality?: number; square?: boolean },
+  opts?: { sizeScale?: number; jpegQuality?: number; square?: boolean; maxSide?: number },
 ): Promise<{ buf: Buffer; ext: string }> {
   const meta = await sharp(src, { limitInputPixels: false }).metadata();
   // orientation 5~8 = 旋转 90°/270°，摆正后宽高互换 —— 水印层必须按摆正后的尺寸算
@@ -266,6 +266,21 @@ export async function applyWatermark(
       .toBuffer();
     w = side;
     h = side;
+  }
+  // maxSide（2026-11-29 网页版批量导出）：长边压到指定像素再打水印。
+  // 必须在算 k 之前缩 —— 水印尺寸按缩完的图宽自适应，视觉跟原图一致；
+  // 像素少了，逐像素混合和重编码一起变快，体积约降到原来的 30%（实测 1600/q85）。
+  const maxSide = opts && Number(opts.maxSide) > 0 ? Number(opts.maxSide) : 0;
+  if (maxSide && Math.max(w, h) > maxSide) {
+    const s = maxSide / Math.max(w, h);
+    const nw = Math.max(1, Math.round(w * s));
+    const nh = Math.max(1, Math.round(h * s));
+    srcBuf = await sharp(srcBuf, { limitInputPixels: false })
+      .rotate()
+      .resize(nw, nh)
+      .toBuffer();
+    w = nw;
+    h = nh;
   }
   // 尺寸自适应：参数以 1200px 宽参考图标定，按图宽等比缩放（图大整体放大、图小整体缩小），
   // 所有图上的水印视觉一致 —— 字号/单元/间距/图标/边距一起缩

@@ -391,6 +391,7 @@ const WRITE_ACTIONS = new Set([
   // ===== 进货单（补货单）===== 写 purchase_order / purchase_item
   "purchaseSaveOrder",
   "purchaseDeleteOrder",
+  "purchaseClearMonth",
   // ===== 补货跟踪（客户订单欠货）===== 写 restock_track
   // ⚠️ 连 restockList 也别放进来 —— 它是**纯读**（跟直播排品那条纯读消息一个道理，
   //    check-server-units 有专门的断言盯着"读的东西不许进这张写清单"）

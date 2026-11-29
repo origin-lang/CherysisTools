@@ -411,9 +411,31 @@
     }
     h += "</div>";
     var t = dateParts(todayStr());
-    if (t && (t.y !== y || t.m - 1 !== m)) {
-      // 翻到别的月了给一条回来的路（顺手把选中日也带回今天）
-      h += '<div class="p-todayrow"><button class="mini" type="button" data-cal-today="1">回到本月</button></div>';
+    var otherMonth = !!(t && (t.y !== y || t.m - 1 !== m));
+    // 当前查看的月有没有单（决定「清空本月」要不要出现 —— 没单不给点）
+    var ym = y + "-" + pad2(m + 1);
+    var monthCount = 0;
+    Object.keys(byDate).forEach(function (ds) {
+      if (ds.slice(0, 7) === ym) {
+        monthCount += byDate[ds].length;
+      }
+    });
+    // 「回到本月」与「清空本月」共用这一行：清空钉右端，翻月时左边才多出「回到本月」。
+    // 两颗都无框纯文字（见 purchase.css）；整月没单整行不渲染。
+    if (otherMonth || monthCount > 0) {
+      h += '<div class="p-todayrow">';
+      if (otherMonth) {
+        h += '<button class="mini" type="button" data-cal-today="1">回到本月</button>';
+      }
+      if (monthCount > 0) {
+        h +=
+          '<button class="p-clear-month mini" type="button" data-clear-month="' +
+          esc(ym) +
+          '" data-clear-count="' +
+          monthCount +
+          '">清空本月</button>';
+      }
+      h += "</div>";
     }
     return h;
   }
@@ -885,33 +907,12 @@
     if (live.classList && live.classList.toggle) {
       live.classList.toggle("on", isLiveTab());
     }
-    // 底部那颗按钮跟着页变称呼：要补的是「加一行」、现场进的是「记一笔」——
-    // 同一颗按钮干两件事，名字得跟着变，不然他会以为点错了。
-    // ⚠️ 2026-10-17 晚（老板：「加一行不需要了 只需要快速记（纯绿色）」）：
-    //    「要补的」那页**只留「快速记」**（纯绿通栏），这颗按页收起来。
-    //    **不能删**：现场那页只有它能加新货行（新货没有"需"，快速记管不到）。
-    var add = $("purchaseAddRow");
-    if (add) {
-      var label = isLiveTab() ? "＋ 记一笔" : "＋ 加一行";
-      if (add.textContent !== label) {
-        add.textContent = label;
-      }
-      if (add.setAttribute) {
-        add.setAttribute("aria-label", isLiveTab() ? "记一笔现场进的货" : "加一行");
-      }
-      if (add.hidden !== !isLiveTab()) {
-        add.hidden = !isLiveTab();
-      }
-    }
+    // 老底栏两颗按钮（purchaseAddRow / purchaseQuickBtn）已撤（2026-11-29 老板要的右下角＋），
+    // 行为全部由 #pdFab 接管（需补货页=openQc、采购新货页=addRow），这里不再引用那两个 id。
     // 「缺货」那颗（2026-10-17）：数字 = 这单**还缺的款数**，只在「要补的」那页露。
     // ⚠️ 数字算的是**整单的缺**（不是"当前筛完剩几行"）—— 开关上写的是"点下去会剩几款"，
     //    不是"已经筛出几款"，这两者在没开的时候是同一个数、开着的时候才分叉。
     renderShortBtn(items);
-    // 底栏那颗「快速记」也只露在「要补的」那页：另一页记的是手写名字的新货，没有"需"这回事
-    var qb = $("purchaseQuickBtn");
-    if (qb && qb.hidden !== isLiveTab()) {
-      qb.hidden = isLiveTab();
-    }
   }
   /** 「缺货」那颗开关的外壳：数字 / 露不露 / 亮不亮。
    *  ⚠️ 单独抽出来是因为**打字时要单独刷它**（见 updateRowLive）：他只更新这一行 + 汇总，
@@ -2170,6 +2171,25 @@
         state.calM = t.m - 1;
         state.selDate = todayStr();
         renderList();
+        return;
+      }
+      // 清空本月：整月不可逆，确认框写清月份和张数（老板 2026-11-29 定的文案口径）
+      var clearBtn = e.target.closest("[data-clear-month]");
+      if (clearBtn) {
+        var ym = clearBtn.dataset.clearMonth || "";
+        var cnt = num(clearBtn.dataset.clearCount);
+        var label = ym.replace("-", " 年 ") + " 月";
+        if (
+          window.confirm(
+            "将删除 " + label + " 的 " + cnt + " 张进货单，删了找不回来。确定清空？"
+          )
+        ) {
+          API.invoke("purchaseClearMonth", { month: ym });
+          // 选中日若落在被清的月，回到今天（避免停在一个已经没单的日子）
+          if (state.selDate.slice(0, 7) === ym) {
+            state.selDate = todayStr();
+          }
+        }
         return;
       }
       // 点日子：只换选中的那天（统计卡跟着换），进单靠卡上的「打开填写」

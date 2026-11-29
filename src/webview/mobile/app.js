@@ -4861,7 +4861,7 @@
     s.style.top = top + "px";
   }
 
-  /** 导出水印（单款/批量共用）：后端打成一个 zip 回来，一次下载一个包（不弹文件夹框） */
+  /** 导出水印（单款/批量共用）：后端打好 zip 存起来、回一个下载链接，浏览器直接下载（不弹文件夹框、不扛 base64） */
   function exportWmCodes(codes, square) {
     if (!codes || !codes.length) {
       toast("先勾选商品");
@@ -4878,15 +4878,30 @@
             break;
           }
         }
-        if (!m || !m.b64) {
+        if (!m || (!m.b64 && !m.url)) {
           // 后端已经发过红 toast 就不用再盖一层
           if (!j.__opFailed) {
             toast("导出失败，稍后再试", true);
           }
           return;
         }
-        saveB64As(m.b64, m.name || "水印图片.zip", "application/zip");
-        toast("已保存 " + (m.name || "水印图片.zip") + "（" + (m.count || "?") + " 张）");
+        var dlName = m.name || "水印图片.zip";
+        if (m.url) {
+          // D：走后端给的一次性下载链接（同源 <a download>，安卓/iOS/桌面都稳）。
+          // token 配了就拼在 query 上（服务端支持 ?token=）；密码门的 cookie 浏览器会自动带。
+          var u = m.url + (token ? "&token=" + encodeURIComponent(token) : "");
+          var a = document.createElement("a");
+          a.href = u;
+          a.download = dlName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          toast("已开始下载 " + dlName + "（" + (m.count || "?") + " 张）");
+        } else {
+          // 老后端（还没更新）仍回 base64 —— 留着兼容，不把它删死
+          saveB64As(m.b64, dlName, "application/zip");
+          toast("已保存 " + dlName + "（" + (m.count || "?") + " 张）");
+        }
       })
       .catch(function () {
         toast("导出失败，稍后再试", true);
