@@ -30,6 +30,8 @@
     { id: "export", icon: "📤", name: "导出商品", screen: "screen-export" },
     // 订单解析（2026-11-27）：VS Code 端「每日销售 · 订单统计」上网页版，宽屏全屏
     { id: "orderstat", icon: "📊", name: "订单解析", screen: "screen-orderstat" },
+    // 图片水印（2026-11-30）：选图逐张打水印，长按存相册
+    { id: "wmtool", icon: "🖼️", name: "图片水印", screen: "screen-wmtool" },
   ];
 
   function render() {

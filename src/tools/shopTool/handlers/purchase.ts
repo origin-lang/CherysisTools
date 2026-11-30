@@ -21,11 +21,14 @@ import { Handler, HandlerCtx, runLongTask } from "./types.js";
 import { canonicalCode, todayStr } from "../pricing.js";
 import { firstImageFile } from "../images.js";
 import { localStamp } from "../liveGrid.js";
+import { renderRestockLongBuffer, RestockLongRow } from "../restockLong.js";
 import { withSharpFile } from "../../../core/utils.js";
 
 // 导出任务的模块级忙碌闸：一次只跑一个重活儿，生成期间再点按钮直接忽略
 // （前端按钮也会禁掉，这是双保险。留着模块级的而不是局部变量 —— 以后若再加第二条出口，闸是现成的）
 let exportJobActive = false;
+// 补货长图的闸单独一把（跟 Excel 分开：两张图互不挡，各自快速连点只忽略自己那一类）
+let restockLongJobActive = false;
 
 /**
  * 导出的输入归一：编号走 canonicalCode、剔除空行。
@@ -338,6 +341,71 @@ export function purchaseHandlers(h: HandlerCtx): Record<string, Handler> {
           }
         })().finally(() => {
           exportJobActive = false;
+        }),
+      );
+    },
+
+    /**
+     * 进货单「导出补货长图」（2026-11-29 老板要的）：当前这张单里**还缺的行**拼成一张竖长图，
+     * 每款一行（缩略图 + 编号 + 名称 + 需/拿/缺），发给档口/仓管在手机上直接看（信号差也能看）。
+     *
+     * · 数据＝屏幕上这份 {date,items}，后端再按 isShort 口径筛一遍（need>0 且 need>got 且非新货行），
+     *   不信前端筛的结果 —— 口径跟界面「缺货」那颗开关一字不差，两个出口不能各说各的。
+     * · 名称/图片现查：改了商品，长图里立刻是新名字。
+     * · **纯读**：不落库、不写共享盘、电脑上不留文件；内存出图 → base64 随 purchaseRestockLongDone
+     *   回给点按钮那台设备（跟 Excel 导出同一链路，体量小、两端都能收）。postMe 只回发起人。
+     * · 每条退出路径都要发终态（含 error），前端按钮才复位得回来。
+     */
+    purchaseRestockLong(msg) {
+      const postMe = (m: any) => post(m, { toRequester: true });
+      const logMe = (s: string) => log(s, { toRequester: true });
+      if (restockLongJobActive) {
+        logMe("⏭️已有一个补货长图在生成，这一次点击已忽略");
+        return;
+      }
+      restockLongJobActive = true;
+      return runLongTask(h, "导出补货长图", () =>
+        (async () => {
+          try {
+            const date = String(msg.date ?? "").trim() || todayStr();
+            const all = normExportItems(msg.items as any[]);
+            // 缺货口径跟手机端 isShort 完全一致：非新货行 + 需>0 + 拿<需
+            const shortRows = all.filter((it) => !it.kind && it.need > 0 && it.got < it.need);
+            if (shortRows.length === 0) {
+              logMe("❌这张单没有还缺的货，长图没得画");
+              postMe({ type: "purchaseRestockLongDone", error: "这张单没有还缺的货" });
+              return;
+            }
+            const byCode = new Map(db.getProducts().map((p) => [p.code, p.name]));
+            const imageRoot = h.imageDir();
+            const rows: RestockLongRow[] = shortRows.map((it) => {
+              const imgKey = it.img || it.code;
+              const fp = imageRoot && imgKey ? firstImageFile(imageRoot, imgKey) : null;
+              return {
+                code: it.code,
+                name: byCode.get(it.code) || it.name || "",
+                need: it.need,
+                got: it.got,
+                img: fp,
+              };
+            });
+            const buf = await renderRestockLongBuffer(rows, { date });
+            const lack = rows.reduce((n, r) => n + (r.need - r.got), 0);
+            const fileName = `补货清单_${date}_${localStamp()}.jpg`;
+            logMe(`🖼已生成补货长图（${rows.length} 款 / 缺 ${lack} 件，${Math.round(buf.length / 1024)}KB）`);
+            postMe({
+              type: "purchaseRestockLongDone",
+              file: fileName,
+              b64: buf.toString("base64"),
+              size: buf.length,
+              count: rows.length,
+            });
+          } catch (err: any) {
+            logMe(`❌导出补货长图出错：${err?.message ?? err}`);
+            postMe({ type: "purchaseRestockLongDone", error: "生成过程出错，已中止" });
+          }
+        })().finally(() => {
+          restockLongJobActive = false;
         }),
       );
     },

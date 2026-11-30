@@ -1,0 +1,290 @@
+/* ===== 工具箱 · 图片水印（2026-11-30）===== 独立一份，配色只用 :root 变量。
+   想整体摘掉：删本文件 + wmtool.js + index.html 里 #screen-wmtool + toolkit.js 那张卡 + 两行引入。
+   ⚠️ input 字号一律 ≥16px（iOS 聚焦 <16px 的框整页放大，屡犯）。 */
+
+.wm-card {
+  padding: 12px 14px 18px;
+}
+
+/* ---------- 参数设置（details 折叠）---------- */
+.wm-set {
+  margin-bottom: 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: hidden;
+}
+.wm-set > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.wm-set > summary::-webkit-details-marker {
+  display: none;
+}
+.wm-set > summary::before {
+  content: "▸";
+  color: var(--brand);
+  font-size: 13px;
+}
+details[open].wm-set > summary::before {
+  content: "▾";
+}
+.wm-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.wm-sgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+.wm-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wm-field.wm-full {
+  grid-column: 1 / -1;
+}
+.wm-field label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.wm-field label span {
+  color: var(--brand);
+  font-weight: 600;
+}
+.wm-field input[type="text"],
+.wm-field select {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 16px; /* ⚠️ 别收，iOS 放大坑 */
+}
+/* 水印文字：多行文本框（不限行数，回车换行 → 内核按行居中排布） */
+.wm-field textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 16px; /* ⚠️ iOS 聚焦 <16px 整页放大，别收 */
+  line-height: 1.4;
+  resize: vertical;
+}
+.wm-field input[type="range"] {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.wm-field input[type="color"] {
+  width: 100%;
+  height: 44px;
+  padding: 2px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.wm-mini {
+  min-height: 0;
+  margin: 0 12px 12px;
+  padding: 9px 14px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 14px;
+}
+.wm-mini-go {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ---------- 选图 ---------- */
+.wm-block {
+  margin-bottom: 12px;
+}
+.wm-go {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--card);
+  border: 0.5px solid var(--brand);
+  color: var(--brand);
+  font-size: 16px;
+  font-weight: 600;
+}
+.wm-gen {
+  background: var(--brand);
+  color: #fff;
+  margin-bottom: 12px;
+}
+.wm-go:disabled {
+  opacity: 0.5;
+}
+#wmFile {
+  display: none;
+}
+.wm-hint {
+  margin: 8px 2px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* 自带 display 的元素要显式写 [hidden] */
+.wm-go[hidden],
+.wm-sel[hidden],
+.wm-result[hidden] {
+  display: none;
+}
+
+/* 待处理缩略图行 */
+.wm-sel,
+.wm-result {
+  margin-bottom: 12px;
+}
+.wm-sel-h,
+.wm-res-h {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 0 2px 8px;
+}
+.wm-sel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wm-sel-h {
+  flex: 1 0 100%;
+}
+.wm-sel-item {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--soft);
+}
+.wm-sel-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wm-sel-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 0 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+/* 结果图：一次一张大图 + ‹ › 翻页 + 页码，长按存相册 */
+.wm-result {
+  display: block;
+}
+.wm-res-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 8px;
+}
+.wm-page {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brand);
+}
+.wm-res-acts {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.wm-clear,
+.wm-delcur {
+  min-height: 0;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  color: var(--danger);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.wm-delcur {
+  color: var(--muted);
+  font-weight: 400;
+}
+.wm-stage {
+  position: relative;
+  border: 0.5px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--soft);
+  /* 大图限制最大高度，长图不会把屏幕撑爆；宽度撑满 */
+}
+.wm-stage img {
+  display: block;
+  width: 100%;
+  max-height: 62vh;
+  height: auto;
+  object-fit: contain;
+  -webkit-touch-callout: default; /* 允许 iOS 长按弹「存储图像」 */
+}
+/* 左右翻页悬浮圆钮：半透明绿、贴大图两侧偏下（照 .pgfab 口径），不挡中间 */
+.wm-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(35, 168, 132, 0.82);
+  color: #fff;
+  font-size: 30px;
+  line-height: 44px;
+  text-align: center;
+}
+.wm-prev {
+  left: 8px;
+}
+.wm-next {
+  right: 8px;
+}
+.wm-nav:disabled {
+  opacity: 0.3;
+}
+.wm-res-name {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  word-break: break-all;
+}

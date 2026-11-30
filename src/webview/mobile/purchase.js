@@ -1335,6 +1335,48 @@
       API.toast("没连上电脑，等会儿再试", true);
     });
   }
+  // ---------- 导出补货长图（2026-11-29 老板：外面信号不好，一张图发给档口直接看）----------
+  var LONG_MSG = "purchaseRestockLong";
+  function startRestockLong() {
+    if (!state.draft || !state.draft.items.length) {
+      API.toast("这张单还没有商品", true);
+      return;
+    }
+    if (state.exportBusy) {
+      return;
+    }
+    flush(); // 跟 Excel 同一口径：电脑端查名称/图片对着最新这份
+    // 只取「还缺的」行（need>0 且拿<需、非现场新货行）—— 跟屏幕「缺货」开关、跟复制清单
+    // 三个出口同一批货。后端还会再筛一遍，这里先筛是为了让回包/日志的数量对得上。
+    var items = [];
+    for (var i = 0; i < state.draft.items.length; i++) {
+      var it = state.draft.items[i];
+      if (isShort(it)) {
+        items.push({
+          code: it.code,
+          need: num(it.need),
+          got: num(it.got),
+          done: isReady(it) ? 1 : 0,
+          note: it.note || "",
+          name: it.name || "",
+          img: it.img || "",
+          kind: Number(it.kind) ? 1 : 0,
+        });
+      }
+    }
+    if (!items.length) {
+      API.toast("这张单没有还缺的货", true);
+      return;
+    }
+    setExportBusy(true);
+    API.invoke(LONG_MSG, {
+      date: state.draft.date,
+      items: items,
+    }).catch(function () {
+      setExportBusy(false);
+      API.toast("没连上电脑，等会儿再试", true);
+    });
+  }
   /** 回包里的 file 是电脑上的文件名（可能带路径）：只取尾段当下载名 */
   function fileNameOf(m, fallback) {
     var name = String((m && m.file) || "").split(/[\\/]/).pop();
@@ -2406,6 +2448,10 @@
       closeSheet();
       startExport();
     };
+    $("purchaseSheetLong").onclick = function () {
+      closeSheet();
+      startRestockLong();
+    };
     $("purchaseSheetCancel").onclick = closeSheet;
     // 点弹层外那层灰底也关（跟其它 sheet 一个手感）
     $("purchaseSheet").onclick = function (e) {
@@ -2649,6 +2695,26 @@
         );
         API.toast(
           "✅ 已生成 " + fileNameOf(m, "进货单.xlsx") + sizeText(m.size) + " · 正在下载",
+          false,
+          4500,
+        );
+      } catch (e) {
+        API.toast("下载没触发，换个浏览器试试", true);
+      }
+    });
+    // 补货长图的终态：base64 字节解成 jpg 下载（跟 Excel 同一条链路）。
+    // 同样只说「正在下载」不说「已完成」—— 浏览器不给下载完成事件（理由见上面 purchaseXlsxDone）。
+    API.on("purchaseRestockLongDone", function (m) {
+      setExportBusy(false);
+      if (m.error) {
+        API.toast(m.error, true);
+        return;
+      }
+      try {
+        var nm = fileNameOf(m, "补货清单.jpg");
+        downloadBase64(m.b64, nm, "image/jpeg");
+        API.toast(
+          "✅ 已生成 " + nm + sizeText(m.size) + " · 正在下载",
           false,
           4500,
         );

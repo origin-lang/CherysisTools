@@ -476,3 +476,15 @@ details[open].pb-arched > summary::before {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* ---------- 补货页搜索（2026-11-29 老板 A 档：页签右侧放大镜 + 点开搜索行） ---------- */
+/* 放大镜挂在 .p-tabs 里（两个页签之后）：它是 flex:none，Width=--tap，不会挤走页签宽度。
+   自带 display:flex → [hidden] 显式补 display:none（老规矩，pager/pgfab 栽过）。 */
+#pbSearchBtn[hidden] {
+  display: none;
+}
+/* 搜索行复用 purchase.css 的 .p-search（灰框/图标/输入框/X 全在那边）；
+   这里只补它自己的显隐（.p-search[hidden] 那边已有，双保险不留缝）。 */
+.pb-search[hidden] {
+  display: none;
+}

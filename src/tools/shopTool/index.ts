@@ -24,6 +24,8 @@ import { purchaseHandlers } from "./handlers/purchase.js";
 import { restockHandlers } from "./handlers/restock.js";
 // ===== 每日销售 · 订单统计（读平台订单 Excel 拆列计数，2026-11-18）=====
 import { orderStatHandlers } from "./handlers/orderstat.js";
+// ===== 手机工具箱 · 图片水印（2026-11-30）===== 纯读 + 本机 prefs，不写库
+import { wmToolHandlers } from "./handlers/wmtool.js";
 
 // 自动备份：每日首次启动自动留档（shop_auto_*），破坏性操作前追加留档（shop_pre_*）；两类各自独立配额剪除，只保留最新 N 份，不无限累积。
 const AUTO_BACKUP_KEEP = 14;
@@ -1008,6 +1010,8 @@ export const shopTool: ToolDefinition = {
       ...restockHandlers(h),
       // ===== 每日销售 · 订单统计（读平台订单 Excel 拆列计数，2026-11-18）===== 纯读不写库
       ...orderStatHandlers(h),
+      // ===== 手机工具箱 · 图片水印（2026-11-30）===== 纯读 + 本机 prefs
+      ...wmToolHandlers(h),
 
       // ===== 撤销 / 重做 =====
       async undoRequest() {

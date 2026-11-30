@@ -28,6 +28,7 @@
     <!-- 导入导出（2026-11-25）：工具箱里的第二个工具，一屏同时管导出与粘贴导入 -->
     <link rel="stylesheet" href="/impexp.css" />
     <link rel="stylesheet" href="/orderstat.css" />
+    <link rel="stylesheet" href="/wmtool.css" />
     <!-- ===== 加到主屏幕（PWA-lite）=====
          手机浏览器「添加到主屏幕」后变成全屏图标，没有地址栏。只有 manifest + 这几个 meta，
          **没有 service worker**（667 是局域网纯 HTTP，浏览器不给注册 SW；也正因如此，
@@ -753,10 +754,31 @@
       <nav id="pbTabs" class="p-tabs">
         <button id="pbTabRestock" class="p-tab on" type="button">补货</button>
         <button id="pbTabNew" class="p-tab" type="button">进货</button>
+        <!-- 补货页内搜索（2026-11-29 老板拍的 A 档）：页签右侧放大镜，点开搜索行、边打边筛。
+             只在「补货」页有意义 → 切到「进货」页由 paintTabs 隐藏。灰↔绿沿用 .p-searchicon。 -->
+        <button id="pbSearchBtn" class="p-icon p-searchicon" type="button" title="在这张补货清单里搜编号或名称" aria-label="在这张补货清单里搜编号或名称" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.6 15.6 21 21" />
+          </svg>
+        </button>
       </nav>
       <!-- 补货 pane：持续缺货清单（purchaseboard.js 现画进 #pbRestockList） -->
       <div id="pbPaneRestock" class="p-pane">
         <main class="content">
+          <!-- 补货页搜索行：默认收起，点放大镜才露（[hidden] 要显式 display:none，它是 flex） -->
+          <div id="pbSearchRow" class="pb-search p-search" hidden>
+            <svg class="s-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="M15.6 15.6 21 21" />
+            </svg>
+            <input id="pbSearch" type="text" placeholder="搜编号或名称（如 A006）" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+            <button id="pbSearchClear" class="s-clear" type="button" aria-label="清掉搜索">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
           <div id="pbRestockList" class="pb-list"></div>
         </main>
       </div>
@@ -955,6 +977,18 @@
           <span class="p-opt-tx">
             <span class="p-opt-t">导出 Excel</span>
             <span class="p-opt-s">带图的表格，手机上用 WPS 打开</span>
+          </span>
+        </button>
+        <button id="purchaseSheetLong" class="p-opt" type="button">
+          <span class="p-opt-ic on">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="3" width="14" height="18" rx="2" />
+              <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
+            </svg>
+          </span>
+          <span class="p-opt-tx">
+            <span class="p-opt-t">导出补货长图</span>
+            <span class="p-opt-s">这张单还缺的款，一张图发给档口</span>
           </span>
         </button>
         <div class="sheetbts">
@@ -1350,6 +1384,94 @@
       </main>
     </section>
 
+    <!-- ===== 图片水印（2026-11-30，wmtool.js）=====
+         手机工具箱新工具：选一张或多张图 → 逐张打水印（参数存网页版自己那份 prefs，
+         默认跟 VSCode 水印工具同一套）→ 结果图逐张显示，长按→系统存相册。
+         保持原图尺寸；结果图走一次性 inline 直链（dlStore peek，可重载）。
+         宽屏按全屏处理（跟订单解析一样，不进抽屉名单）。 -->
+    <section id="screen-wmtool" class="screen">
+      <header class="bar">
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">图片水印</span>
+      </header>
+      <main class="content">
+        <div class="card wm-card">
+          <!-- 参数设置：常用几项，改完点「保存设置」存网页版本机（以后所有水印出口跟它走） -->
+          <details class="wm-set" id="wmSetBox">
+            <summary>⚙️ 水印设置 <span class="wm-sub" id="wmSetSub">点开改文字/角度/透明度</span></summary>
+            <div class="wm-sgrid">
+              <div class="wm-field wm-full">
+                <label for="wmText">水印文字（可回车换行，不限行数）</label>
+                <textarea id="wmText" rows="2" placeholder="AOTD轻奢" spellcheck="false"></textarea>
+              </div>
+              <div class="wm-field">
+                <label for="wmMode">样式</label>
+                <select id="wmMode">
+                  <option value="tile">平铺斜纹</option>
+                  <option value="row">中间一行</option>
+                  <option value="corner">右下角</option>
+                  <option value="center">居中大字</option>
+                  <option value="top">上方居中</option>
+                </select>
+              </div>
+              <div class="wm-field">
+                <label for="wmIcon">图标</label>
+                <select id="wmIcon">
+                  <option value="diamond">钻石</option>
+                  <option value="star">星标</option>
+                  <option value="crown">皇冠</option>
+                  <option value="heart">爱心</option>
+                  <option value="bow">蝴蝶结</option>
+                  <option value="moon">月亮</option>
+                  <option value="note">音符</option>
+                </select>
+              </div>
+              <div class="wm-field">
+                <label for="wmAngle">角度 <span id="wmAngleV">30°</span></label>
+                <input type="range" id="wmAngle" min="0" max="90" step="1" value="30" />
+              </div>
+              <div class="wm-field">
+                <label for="wmOpacity">透明度 <span id="wmOpacityV">45%</span></label>
+                <input type="range" id="wmOpacity" min="1" max="100" step="1" value="45" />
+              </div>
+              <div class="wm-field wm-full">
+                <label for="wmColor">颜色</label>
+                <input type="color" id="wmColor" value="#282828" />
+              </div>
+            </div>
+            <button type="button" class="wm-mini wm-mini-go" id="wmSave">保存设置</button>
+          </details>
+
+          <div class="wm-block">
+            <button type="button" class="wm-go" id="wmPick">选择图片（可多选）</button>
+            <input id="wmFile" type="file" accept="image/*" multiple />
+            <p class="wm-hint" id="wmHint">选一张或一次选多张，逐张打水印、保持原图尺寸。结果图长按就能存进相册。</p>
+          </div>
+          <div id="wmSel" class="wm-sel" hidden></div>
+          <button type="button" class="wm-go wm-gen" id="wmGen" hidden>生成水印</button>
+          <!-- 结果：一次只显示一张大图，左右悬浮圆钮翻页，顶部「N / M」页码；长按当前这张存相册 -->
+          <div id="wmResult" class="wm-result" hidden>
+            <div class="wm-res-top">
+              <span id="wmPage" class="wm-page">1 / 1</span>
+              <span class="wm-res-acts">
+                <button type="button" id="wmDelCur" class="wm-delcur">删除这张</button>
+                <button type="button" id="wmClear" class="wm-clear">清空</button>
+              </span>
+            </div>
+            <div class="wm-stage">
+              <img id="wmBig" src="" alt="水印结果" />
+              <button type="button" id="wmPrev" class="wm-nav wm-prev" aria-label="上一张">‹</button>
+              <button type="button" id="wmNext" class="wm-nav wm-next" aria-label="下一张">›</button>
+            </div>
+            <div id="wmBigName" class="wm-res-name"></div>
+          </div>
+        </div>
+      </main>
+    </section>
+
     <!-- ===== 退货核对（2026-10-20，retcheck.js）=====
          粘贴一批条形码做「退货清单」→ 摄像头连续扫：
          在清单里（要退的）= 红 + 高音 + 尬住等「知道了」；不在 = 绿 + 低音，自动下一个。
@@ -1474,5 +1596,7 @@
     <script src="/impexp.js"></script>
     <!-- 订单解析：工具箱里的第 4 个工具，同上（toolkit.js 注册了工具卡，这里只负责这一屏） -->
     <script src="/orderstat.js"></script>
+    <!-- 图片水印：工具箱里的第 5 个工具（2026-11-30），同上 -->
+    <script src="/wmtool.js"></script>
   </body>
 </html>

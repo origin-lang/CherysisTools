@@ -10,7 +10,7 @@ import { SerialQueue } from "./serialQueue.js";
 import { TaskQueue } from "./taskQueue.js";
 import { startTunnel, type TunnelHandle } from "./tunnel.js";
 import { VisitLog } from "./catalogVisits.js";
-import { takeDownload } from "./dlStore.js";
+import { takeDownload, peekDownload } from "./dlStore.js";
 import { ensureTlsCert, localHosts } from "./tlsCert.js";
 import { ensureThumb, isArtifactName, listArtifacts, mimeOf, resolveArtifact } from "./liveArtifacts.js";
 import {
@@ -718,17 +718,27 @@ async function main(): Promise<void> {
       // 放在门禁 / token 校验之后 —— 下载跟别的接口一样要密码（cookie 自动带）和 token
       // （token 可走 ?token=，见前端 exportWmCodes）。取走即删，链接只用一次。
       if (p === "/api/dl") {
-        const it = takeDownload(String(url.searchParams.get("key") || ""));
+        const inline = url.searchParams.get("inline") === "1";
+        const key = String(url.searchParams.get("key") || "");
+        // inline 图片取而不删（peek）：<img> 可能重载/重绘，删了就白屏；靠 15min TTL 回收。
+        // 下载（zip）仍旧取走即删（take），保持一次性链接语义不变。
+        const it = inline ? peekDownload(key) : takeDownload(key);
         if (!it) {
-          sendJson(res, 404, { ok: false, error: "下载链接已失效或已用过，重新导出一次" });
+          sendJson(res, 404, { ok: false, error: "链接已失效，重新生成一次" });
           return;
         }
-        res.writeHead(200, {
-          "Content-Type": "application/zip",
+        // inline=1：按「图片」回（image/jpeg、无 Content-Disposition）——手机工具页用
+        // <img src="/api/dl?key=...&inline=1"> 显示水印图，长按→系统存相册（2026-11-30）。
+        const head: Record<string, string | number> = {
+          "Content-Type": it.mime || "application/zip",
           "Content-Length": it.buf.length,
-          "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(it.name),
           "Cache-Control": "no-store",
-        });
+        };
+        if (!inline) {
+          head["Content-Disposition"] =
+            "attachment; filename*=UTF-8''" + encodeURIComponent(it.name);
+        }
+        res.writeHead(200, head);
         res.end(it.buf);
         return;
       }

@@ -40,6 +40,8 @@
     notePhotos: null, // 快速记 sheet 里待传的照片 { file, url }
     archEntry: null, // 建档 sheet 正在办的那条 { order, it }
     swipeEl: null, // 左滑展开中的那行（互斥：一次只展开一行）
+    searchOpen: false, // 补货页搜索行是否展开（2026-11-29 老板拍的 A 档）
+    searchQ: "", // 搜索词（编号或名称，边打边筛）
   };
 
   // ---------- 小工具 ----------
@@ -248,6 +250,34 @@
       '" alt="" loading="lazy" onerror="this.remove()" /></span>'
     );
   }
+  /** 补货页搜索（A 档）：按编号或**库里名称**匹配，跟 purchase.js 的 rowMatches 同一口径。
+   *  只筛补货清单的聚合行 aggRestock()，不碰底部「已完成」保留区。 */
+  function rowMatches(g, kw) {
+    if (!kw) {
+      return true;
+    }
+    if (String(g.code || "").toLowerCase().indexOf(kw) >= 0) {
+      return true;
+    }
+    var p = API.productByCode(g.code);
+    return String(p && p.name ? p.name : "").toLowerCase().indexOf(kw) >= 0;
+  }
+  /** 搜索行露不露、放大镜染色、输入框对齐 state —— 只动这三样，不重画列表本身 */
+  function applySearchRow() {
+    var row = $("pbSearchRow");
+    if (row) {
+      row.hidden = !state.searchOpen;
+    }
+    var btn = $("pbSearchBtn");
+    if (btn) {
+      btn.classList.toggle("on", !!state.searchOpen);
+      btn.setAttribute("aria-pressed", state.searchOpen ? "true" : "false");
+    }
+    var inp = $("pbSearch");
+    if (inp && inp.value !== state.searchQ) {
+      inp.value = state.searchQ;
+    }
+  }
   function rowLite(g) {
     var p = API.productByCode(g.code);
     return (
@@ -270,13 +300,22 @@
       return;
     }
     var gs = aggRestock();
+    // 搜索只筛补货清单这一段（已完成保留区在下面，不受影响）。kw 是小写词，空词＝不过滤。
+    var kw = state.searchOpen ? String(state.searchQ || "").trim().toLowerCase() : "";
+    if (kw) {
+      gs = gs.filter(function (g) {
+        return rowMatches(g, kw);
+      });
+    }
     state.takeMap = {};
     gs.forEach(function (g) {
       state.takeMap[g.code] = g;
     });
     var h = "";
     if (!gs.length) {
-      h = '<p class="pb-empty">暂时没有要补的 —— 缺货都在进货单里记着，拿够就自动退场。</p>';
+      h = kw
+        ? '<p class="pb-empty">没有匹配的缺货号（试试编号或名称）</p>'
+        : '<p class="pb-empty">暂时没有要补的 —— 缺货都在进货单里记着，拿够就自动退场。</p>';
     } else {
       h = gs
         .map(function (g) {
@@ -436,10 +475,17 @@
   function paintTabs() {
     $("pbTabRestock").classList.toggle("on", state.subtab === "restock");
     $("pbTabNew").classList.toggle("on", state.subtab === "new");
-    $("pbPaneRestock").hidden = state.mode !== "board" || state.subtab !== "restock";
-    $("pbPaneNew").hidden = state.mode !== "board" || state.subtab !== "new";
+    var onBoard = state.mode === "board";
+    $("pbPaneRestock").hidden = !onBoard || state.subtab !== "restock";
+    $("pbPaneNew").hidden = !onBoard || state.subtab !== "new";
     // 右下角「＋ 快速记一笔」悬浮圆钮（照直播拍品的 .lv-fab）：只在进货页签露
-    $("pbFab").hidden = state.mode !== "board" || state.subtab !== "new";
+    $("pbFab").hidden = !onBoard || state.subtab !== "new";
+    // 搜索放大镜只在「补货」页签有意义：切到进货页/离开板子就藏起来
+    var sb = $("pbSearchBtn");
+    if (sb) {
+      sb.hidden = !onBoard || state.subtab !== "restock";
+    }
+    applySearchRow();
   }
   /** 2026-11-29 甲方案：板子独立成屏 #screen-pb（快速记一笔是「其他界面」，不抢进货归属）。
    *  board = 板子屏内部显隐；orders/restock = 从板子屏跨屏跳旧进货屏（带返回条）。 */
@@ -957,6 +1003,40 @@
       state.subtab = "new";
       paintTabs();
       renderBoard();
+    };
+    // 补货页搜索（A 档）：放大镜点开/收起搜索行；收起连词一起清掉（跟 purchase.js 同口径：
+    // 不然列表少了几行、搜索框又看不见，会以为单子坏了）。搜索行在列表外，重画不影响焦点。
+    $("pbSearchBtn").onclick = function () {
+      if (state.mode !== "board" || state.subtab !== "restock") {
+        return;
+      }
+      state.searchOpen = !state.searchOpen;
+      if (!state.searchOpen) {
+        state.searchQ = "";
+      }
+      applySearchRow();
+      renderRestock();
+      if (state.searchOpen) {
+        try {
+          $("pbSearch").focus();
+        } catch (e) {
+          /* 某些 WebView 不让脚本聚焦，忽略 */
+        }
+      }
+    };
+    $("pbSearch").oninput = function () {
+      state.searchQ = $("pbSearch").value;
+      renderRestock();
+    };
+    $("pbSearchClear").onclick = function () {
+      state.searchQ = "";
+      applySearchRow();
+      renderRestock();
+      try {
+        $("pbSearch").focus();
+      } catch (e) {
+        /* 同上 */
+      }
     };
     $("pbBtnOrders").onclick = function () {
       setMode("orders");
