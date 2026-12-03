@@ -1402,6 +1402,12 @@
     var oldWrap = content.querySelector(".tblwrap");
     var keepWrapTop = oldWrap ? oldWrap.scrollTop : 0;
     var keepWrapLeft = oldWrap ? oldWrap.scrollLeft : 0;
+    // 「只看已勾选」但勾选已被清空（✕取消勾选 / 本页全不选 / 逐个取消最后一款）：
+    // 必须在 filtered() 之前复位，否则这一趟会按 selOnly=true 却没勾选把每一款都踢掉、画成空表。
+    // renderActive() 里那份复位太晚（在 filtered() 之后），只够兜底那些只调 renderActive 的路径。
+    if (state.selOnly && !selCount()) {
+      state.selOnly = false;
+    }
     var all = filtered();
     var cq = codeQuery();
     // 一次只渲一页：手机上 DOM 一多就明显卡，画册尤其（每张一张图）
@@ -4331,7 +4337,14 @@
       state.selIds[id] = 1;
     }
     syncSelRow(id);
-    renderActive(); // 「已勾选 N」的 N 要跟手（其它路径都走 renderList，这里没有）
+    // 「只看已勾选」视图下把最后一款取消掉，selIds 归零却没走 renderList，
+    // selOnly 复位只在 renderActive 里做、而列表那趟已经算完了 → 卡成空表。
+    // 这里补一次 renderList：它开头会复位 selOnly 再算列表，退回"全部"不空。
+    if (state.selOnly && !selCount()) {
+      renderList();
+    } else {
+      renderActive(); // 「已勾选 N」的 N 要跟手（其它路径都走 renderList，这里没有）
+    }
   }
   /** 本页所有行/卡的 id（表格是 tr，画册是 .card，都带 data-id） */
   function pageIds() {
@@ -4896,7 +4909,7 @@
           document.body.appendChild(a);
           a.click();
           a.remove();
-          toast("已开始下载 " + dlName + "（" + (m.count || "?") + " 张）");
+          toast(m.single ? "已开始下载 " + dlName : "已开始下载 " + dlName + "（" + (m.count || "?") + " 张）");
         } else {
           // 老后端（还没更新）仍回 base64 —— 留着兼容，不把它删死
           saveB64As(m.b64, dlName, "application/zip");

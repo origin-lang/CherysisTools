@@ -20,10 +20,11 @@ import { putDownload } from "../../../server/dlStore.js";
  */
 const WM_TABLE_SCALE = 1;
 /**
- * 网页版批量导出水印的长边上限（2026-11-29 老板拍板 A 档）。
+ * 网页版【多款】批量导出水印的长边上限（2026-11-29 老板拍板 A 档）。
  * 手机原图 3000~4000px，不缩的话一张 ~1.8MB、100 张就 180MB，撞 80MB 闸门。
  * 压到 1600/q85 后实测一张 ~0.55MB（原图 30%），100 张 ~55MB，速度也快约 4 倍。
- * 屏幕上基本看不出差别；要原尺寸就回电脑端导出（那条路不缩）。
+ * ⚠️ 只勾 1 款时不压（2026-12-02 老板拍板）：保原尺寸 + 默认 q95/4:4:4。
+ *    压缩的两个收益（撞闸门、提速）在单款时都不成立，白损画质。
  */
 const WM_EXPORT_MAX_SIDE = 1600;
 /** 和水印小工具共用同一个配置键（改一边等于两边都改，这是有意的） */
@@ -308,6 +309,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
                 const wm = await applyWatermark(buf, wmParams, "follow", `.${ext}`, {
                   sizeScale: WM_TABLE_SCALE,
                   jpegQuality: 92, // ≈原图体积；q95/4:4:4 会让每张胖 30%（40 款就多几十 MB）
+                  badgeText: p.code, // 编号角标（2026-12-02），表格里随 sizeScale 放大才看得见
                 });
                 buf = wm.buf;
                 ext = wm.ext === "png" ? "png" : "jpeg";
@@ -619,6 +621,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
               const stem = square ? `${code}_水印方` : `${code}_水印`;
               const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp), {
                 square,
+                badgeText: code, // 编号角标（2026-12-02）
               });
               const base = idx === 1 ? `${stem}.${r.ext}` : `${stem}${idx}.${r.ext}`;
               // 同一文件夹里已经有同名（比如导过一次）就排 -2/-3，绝不覆盖
@@ -658,8 +661,8 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
      * 电脑端的 exportWmImages 要弹「选文件夹」，手机网页没有这个能力 ——
      * 这里**不落盘**：每张打完水印攒进内存，store 模式打包（JPEG 已压缩，不再压），
      * base64 随本次回包带回手机一次下载。单张 0.2~0.3s，几十张要几秒。
-     * ⚠️ 水印图长边压到 1600/q85 后一张约 0.55MB，100 张约 55MB —— 正常用量撞不到闸门。
-     *    万一勾了几百张仍超 80MB，还是直接拒（提示少勾几款分批）。
+     * ⚠️ 单款保原尺寸（约 1.8MB/张）、多款压到 1600/q85（约 0.55MB/张）。
+     *    多款 100 张约 55MB —— 正常用量撞不到闸门；万一几百张仍超 80MB，直接拒（提示分批）。
      * ⚠️ zip 不回 base64，存进 dlStore 只回下载 key（见 D 方案注释）。
      */
     async watermarkImagesZip(msg) {
@@ -676,6 +679,10 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
           return;
         }
         const square = msg.square === true;
+        // 只勾 1 款 → 保原尺寸、不压缩（老板 2026-12-02 拍板）：
+        // 不传 maxSide 就不缩、不传 jpegQuality 走默认 q95/4:4:4（比 q85 画质更好）。
+        // 多款才压 1600/q85 —— 那套是为了批量不撞 80MB 闸门 + 提速，单款用不上。
+        const single = codes.length === 1;
         const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
         const entries: { name: string; data: Buffer }[] = [];
         let total = 0;
@@ -692,9 +699,12 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
             const buf = await fs.promises.readFile(path.join(folder, f));
             const r = await applyWatermark(buf, wmParams, "follow", path.extname(f), {
               sizeScale: WM_TABLE_SCALE,
-              jpegQuality: 85,
+              // 单款不传压缩参数 → 原尺寸 + 默认 q95；多款才压 1600/q85
+              ...(single
+                ? {}
+                : { jpegQuality: 85, maxSide: WM_EXPORT_MAX_SIDE }),
               square,
-              maxSide: WM_EXPORT_MAX_SIDE,
+              badgeText: code, // 编号角标（2026-12-02），字号按当时图宽自适应（原图/缩图都对）
             });
             // 命名同电脑端导出：第 1 张 = 编号_水印.jpg（1:1 版 = 编号_水印方.jpg），之后 …2.jpg…
             const stem = square ? `${code}_水印方` : `${code}_水印`;
@@ -714,6 +724,20 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         }
         if (total > 80 * 1024 * 1024) {
           post({ type: "toast", text: `图片总共 ${Math.round(total / 1048576)}MB，太大了 —— 少勾几款分两次导`, bad: true });
+          return;
+        }
+        // A 档（2026-12-02 老板拍板）：只勾 1 款且就 1 张图 → 不打包，直接把那张图当附件下载，
+        // 省掉解压。一款有多张 / 多款 → 照旧打包 zip。
+        // 下载链路跟 zip 完全同一条（putDownload → 一次性 key → a.download），只是名和 MIME 换成图片。
+        if (single && entries.length === 1) {
+          const only = entries[0];
+          const mime =
+            only.name.toLowerCase().endsWith(".png") ? "image/png" :
+            only.name.toLowerCase().endsWith(".webp") ? "image/webp" :
+            "image/jpeg";
+          const key = putDownload(only.data, only.name, mime);
+          post({ type: "wmZip", url: "/api/dl?key=" + key, name: only.name, count: 1, single: true });
+          log(`✅单张水印图已生成：${only.name} / ${Math.round(only.data.length / 1024)}KB（下载链接已发，未打包）`);
           return;
         }
         const zip = buildStoreZip(entries);
@@ -763,6 +787,7 @@ export function impexpHandlers(h: HandlerCtx): Record<string, Handler> {
         const wmParams = normParams((ctx.prefs.get(PREFS_KEY) as any) ?? DEFAULT_PARAMS);
         const r = await applyWatermark(buf, wmParams, "follow", path.extname(fp), {
           sizeScale: WM_TABLE_SCALE,
+          badgeText: code, // 编号角标（2026-12-02）
         });
         post({
           type: "wmImage",

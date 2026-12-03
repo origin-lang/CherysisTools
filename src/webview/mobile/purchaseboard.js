@@ -35,11 +35,11 @@
     mode: "board", // board=新板子 | orders=旧进货单(日历/历史账) | restock=旧快递缺件
     subtab: "restock", // 板子上的页签：restock=补货 | new=进货
     takeInline: null, // 行内「拿了几件」展开的那一行编号（一次只开一行）
+    closeInline: null, // 行内「结案·实拿几件」展开的那一行编号（跟 takeInline 互斥）
     takeMap: {}, // 编号 → 聚合行（列表点击委托用）
     cardMap: {}, // 渲染序号 → { order, it }（卡片点击委托用）
     notePhotos: null, // 快速记 sheet 里待传的照片 { file, url }
     archEntry: null, // 建档 sheet 正在办的那条 { order, it }
-    swipeEl: null, // 左滑展开中的那行（互斥：一次只展开一行）
     searchOpen: false, // 补货页搜索行是否展开（2026-11-29 老板拍的 A 档）
     searchQ: "", // 搜索词（编号或名称，边打边筛）
   };
@@ -178,10 +178,15 @@
           return;
         }
         var g = byDate[d] || (byDate[d] = {});
-        var r = g[code] || (g[code] = { code: code, got: 0, date: d });
+        var r = g[code] || (g[code] = { code: code, got: 0, need: 0, date: d, closed: false });
         // 已完成区显示「实际拿到」：拿优先、需兜底（老数据可能只填了 need 没填 got）。
         // 超量行 need 保持原值，若按需优先会少显示多拿的那几件。
         r.got += num(it.got) || num(it.need);
+        r.need += num(it.need);
+        // done=2 = 老板 2026-12-01 定的「结案」：实拿不足也强行退场，剩余标「不补」。
+        if (Number(it.done) === 2) {
+          r.closed = true;
+        }
       });
     });
     return Object.keys(byDate)
@@ -280,6 +285,15 @@
   }
   function rowLite(g) {
     var p = API.productByCode(g.code);
+    // 结案行（done=2）：显示「需 X · 实拿 Y · 剩 Z 不补」，一眼看清当初记了多少、最后补了多少。
+    // 正常拿齐行照旧「拿齐 N 件」。超量行 got>need 时剩余为 0，不写「不补」。
+    var sub = g.closed
+      ? "需 " +
+        g.need +
+        " · 实拿 " +
+        g.got +
+        (g.need > g.got ? " · 剩 <b>" + (g.need - g.got) + "</b> 不补" : " · 拿齐")
+      : "拿齐 " + g.got + " 件";
     return (
       '<div class="pb-row">' +
       thumbHtml(g.code) +
@@ -289,9 +303,9 @@
       '<span class="pb-name">' +
       esc(p ? p.name || "(没写名称)" : "无此编号") +
       "</span>" +
-      '<span class="pb-sub">拿齐 ' +
-      g.got +
-      " 件</span></div></div>"
+      '<span class="pb-sub">' +
+      sub +
+      "</span></div></div>"
     );
   }
   function renderRestock() {
@@ -320,17 +334,31 @@
       h = gs
         .map(function (g) {
           var p = API.productByCode(g.code);
-          var inline =
-            state.takeInline === g.code
-              ? '<div class="pb-takeinline">' +
-                '<span>这次拿了几件</span>' +
-                '<input id="pbTkInlineNum" type="number" inputmode="numeric" min="1" step="1" placeholder="件数" />' +
-                '<button class="pb-tkok" type="button" data-tkok="' +
-                esc(g.code) +
-                '">记下</button>' +
-                '<button class="pb-tkcancel" type="button" data-tkcancel>取消</button>' +
-                "</div>"
-              : "";
+          // 行内框两态互斥：拿货（记下）与结案（实拿几件确认）。
+          // 2026-12-01 老板拍板：不要左滑，＋到货 / 结案 两颗钮并排常显；去掉「改成」——
+          // 结案框填的实拿数本身就是覆盖（改成），没必要单独一颗。
+          var inline = "";
+          if (state.takeInline === g.code) {
+            inline =
+              '<div class="pb-takeinline">' +
+              '<span>这次拿了几件</span>' +
+              '<input id="pbTkInlineNum" type="number" inputmode="numeric" min="1" step="1" placeholder="件数" />' +
+              '<button class="pb-tkok" type="button" data-tkok="' +
+              esc(g.code) +
+              '">记下</button>' +
+              '<button class="pb-tkcancel" type="button" data-tkcancel>取消</button>' +
+              "</div>";
+          } else if (state.closeInline === g.code) {
+            inline =
+              '<div class="pb-takeinline pb-clinline">' +
+              '<span>实拿几件（0=不补）</span>' +
+              '<input id="pbClInlineNum" type="number" inputmode="numeric" min="0" step="1" placeholder="件数" />' +
+              '<button class="pb-clok" type="button" data-closeok="' +
+              esc(g.code) +
+              '">结案</button>' +
+              '<button class="pb-clcancel" type="button" data-clcancel>取消</button>' +
+              "</div>";
+          }
           return (
             '<div class="pb-row">' +
             thumbHtml(g.code) +
@@ -350,7 +378,10 @@
             esc(g.date) +
             '</span></div><button class="pb-takebtn" type="button" data-take="' +
             esc(g.code) +
-            '">＋到货</button></div>' +
+            '">＋到货</button>' +
+            '<button class="pb-closebtn" type="button" data-sclose="' +
+            esc(g.code) +
+            '">结案</button></div>' +
             inline
           );
         })
@@ -402,18 +433,9 @@
               esc(API.imgUrl(it.img, "", "thumb")) +
               '" alt="" loading="lazy" onerror="this.remove()" /></span>'
             : '<span class="pb-thumb"><span class="noph">无照片</span></span>';
-          // 删除 = 左滑露红钮（手机）/ 右键行（电脑，只在有鼠标的设备上响应——
-          // 跟商品列表右键菜单同一条判定）。2026-11-29 四轮老板：左滑有了就不再藏 ✕。
+          // 2026-12-01 老板：删除跟建档一样常显（两颗纯文字钮并排），撤掉左滑/右键。
           return (
-            '<div class="pb-swipe" data-swipe="' +
-            k +
-            '">' +
-            '<button class="pb-swipedel" type="button" data-sdel="' +
-            k +
-            '">删除</button>' +
-            '<div class="pb-row" data-ctxdel="' +
-            k +
-            '">' +
+            '<div class="pb-row">' +
             '<div class="pb-thumbw" data-nimg="' +
             k +
             '">' +
@@ -430,7 +452,10 @@
             esc(String(entry.order.date || "").slice(5)) + // 只显月-日，行窄别折行
             '</span></div><button class="pb-arch" type="button" data-arch="' +
             k +
-            '">建档</button></div></div>'
+            '">建档</button>' +
+            '<button class="pb-delbtn" type="button" data-sdel="' +
+            k +
+            '">删除</button></div>'
           );
         })
         .join("");
@@ -520,9 +545,10 @@
   function takeKey(g) {
     return String(g && g.code ? g.code : "");
   }
-  /** 打开/关闭行内「拿了几件」输入（不重画整屏，只重画补货清单） */
+  /** 打开/关闭行内「拿了几件」输入（不重画整屏，只重画补货清单）。跟结案框互斥。 */
   function toggleTakeInline(g) {
     var k = takeKey(g);
+    state.closeInline = null;
     state.takeInline = state.takeInline === k ? null : k;
     renderRestock();
     if (state.takeInline) {
@@ -530,6 +556,16 @@
       if (input && input.focus) {
         input.focus();
       }
+    }
+  }
+  /** 打开行内「结案·实拿几件」输入（拿货框互斥，一次只开一行的一种框） */
+  function openCloseInline(g) {
+    state.takeInline = null;
+    state.closeInline = takeKey(g);
+    renderRestock();
+    var input = $("pbClInlineNum");
+    if (input && input.focus) {
+      input.focus();
     }
   }
   /** 落账：按最早的单优先分配；拿够的单行置 done=1（自动退场），改动的单逐张保存。
@@ -568,6 +604,33 @@
       saveOrder(touched[k]);
     });
     renderBoard(); // 本地先画（服务端 purchaseState 回来还会再画一遍）
+  }
+
+  /** 结案（老板 2026-12-01）：实拿 n（可为 0）后强行退场，剩余缺口标「不补」。
+   *  done=2 —— 跟拿齐的 done=1 区分开，让已完成区能显示「需 X · 实拿 Y · 剩 Z 不补」。
+   *  实拿按最早单优先分配进 got（need 不动）；n=0 = 一点没拿、全不补；n>=need 等同拿齐。
+   *  跨单的 g.refs 每行都写 done=2（整条结案，不留半截在补货清单）。 */
+  function applyClose(g, n) {
+    n = Math.max(0, Math.floor(num(n)));
+    var touched = {};
+    var left = n;
+    var last = null;
+    (g.refs || []).forEach(function (r) {
+      var add = Math.min(num(r.it.need), left);
+      r.it.got = num(r.it.got) + add;
+      left -= add;
+      r.it.done = 2; // 结案：不管拿没拿齐，整行退场
+      touched[r.order.id + ":" + r.order.date] = r.order;
+      last = r.it;
+    });
+    if (left > 0 && last) {
+      // 实拿超过刚需：多出的件记进最后一行 got，need 不动
+      last.got = num(last.got) + left;
+    }
+    Object.keys(touched).forEach(function (k) {
+      saveOrder(touched[k]);
+    });
+    renderBoard();
   }
 
   // ---------- 快速记一笔（进货 tab 的 sheet） ----------
@@ -693,95 +756,7 @@
     };
     inp.click();
   }
-  // ---------- 左滑删除（2026-11-29 三轮：老板嫌常驻 ✕ 碍眼） ----------
-  // 手势只认横向：|dx| > |dy| 才算滑（否则放手让页面滚）。展开宽 = 删除钮 72px。
-  var SWIPE_W = 72;
-  var swipe = { id: null, x: 0, y: 0, dx: 0, open: 0 };
-  function swipeClose() {
-    if (state.swipeEl) {
-      state.swipeEl.style.transform = "";
-      state.swipeEl.closest(".pb-swipe").classList.remove("open");
-      state.swipeEl = null;
-    }
-  }
-  function bindSwipe(box) {
-    box.addEventListener(
-      "touchstart",
-      function (e) {
-        var t = e.touches[0];
-        swipe.id = t.identifier;
-        swipe.x = t.clientX;
-        swipe.y = t.clientY;
-        swipe.dx = 0;
-        swipe.row = null;
-        var line = e.target.closest && e.target.closest(".pb-swipe > .pb-row");
-        if (line && line.parentNode.parentNode === box) {
-          swipe.row = line;
-        }
-        swipe.open = state.swipeEl && state.swipeEl !== swipe.row ? 1 : 0;
-        if (state.swipeEl && state.swipeEl !== swipe.row) {
-          swipeClose(); // 滑别的行：先把展开的收回去
-        }
-      },
-      { passive: true },
-    );
-    box.addEventListener(
-      "touchmove",
-      function (e) {
-        if (swipe.id === null || !swipe.row) {
-          return;
-        }
-        var t = null;
-        for (var i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === swipe.id) {
-            t = e.changedTouches[i];
-            break;
-          }
-        }
-        if (!t) {
-          return;
-        }
-        var dx = t.clientX - swipe.x;
-        var dy = t.clientY - swipe.y;
-        if (!swipe.moved) {
-          // 首次判定方向：横的才接管（addEventListener 非 passive 才能拦默认滚动）
-          if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) {
-            return;
-          }
-          swipe.moved = true;
-          swipe.row.parentNode.classList.add("dragging");
-        }
-        swipe.dx = Math.max(-SWIPE_W, Math.min(0, dx + swipe.open * SWIPE_W));
-        swipe.row.style.transform = "translateX(" + swipe.dx + "px)";
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-      },
-      { passive: false },
-    );
-    box.addEventListener(
-      "touchend",
-      function () {
-        if (!swipe.row) {
-          return;
-        }
-        swipe.row.parentNode.classList.remove("dragging");
-        if (swipe.dx <= -SWIPE_W / 2) {
-          swipe.row.style.transform = "translateX(-" + SWIPE_W + "px)";
-          state.swipeEl = swipe.row; // 展开停住：点「删除」或滑别处再收
-        } else {
-          swipe.row.style.transform = "";
-          state.swipeEl = null;
-        }
-        swipe.id = null;
-        swipe.row = null;
-        swipe.dx = 0;
-        swipe.moved = false;
-      },
-      { passive: true },
-    );
-  }
-
+  // 左滑删除机制已撤（2026-12-01 老板：删除跟建档一样常显，两颗钮并排），详见 renderNew。
   function delCard(entry) {
     var nm = entry.it.name || "没写名称";
     if (!window.confirm("删除这条未建档记录？（" + nm + "）删了就找不回来。")) {
@@ -1053,11 +1028,35 @@
       setMode("board");
     };
     $("pbFab").onclick = openNoteSheet; // 右下角悬浮＋（照直播拍品）
-    // 补货清单：点「＋到货」→ 行内展开「这次拿了几件」；记下/取消/回车全走这一条委托
+    // 补货清单：点「＋到货」→ 行内展开「这次拿了几件」；点「结案」→ 展开实拿框；记下/结案/取消/回车全走这一条委托
     $("pbRestockList").onclick = function (e) {
-      if (e.target.closest("[data-tkcancel]")) {
+      if (e.target.closest("[data-tkcancel]") || e.target.closest("[data-clcancel]")) {
         state.takeInline = null;
+        state.closeInline = null;
         renderRestock();
+        return;
+      }
+      // 行上常显的「结案」钮（手机/电脑都一样直接点）→ 展开结案框
+      var sclose = e.target.closest("[data-sclose]");
+      if (sclose) {
+        var cg = state.takeMap[sclose.getAttribute("data-sclose")];
+        if (cg) {
+          openCloseInline(cg);
+        }
+        return;
+      }
+      var cok = e.target.closest("[data-closeok]");
+      if (cok) {
+        var cg2 = state.takeMap[cok.getAttribute("data-closeok")];
+        var cin = $("pbClInlineNum");
+        var cn = Math.floor(num(cin ? cin.value : 0));
+        if (!cg2 || isNaN(cn) || cn < 0) {
+          API.toast("填实拿件数，不补就填 0", true);
+          return;
+        }
+        state.closeInline = null;
+        applyClose(cg2, cn);
+        API.toast("已结案：实拿 " + cn + " 件" + (cn < cg2.need ? "，剩 " + (cg2.need - cn) + " 不补" : ""));
         return;
       }
       var ok = e.target.closest("[data-tkok]");
@@ -1084,25 +1083,30 @@
         toggleTakeInline(row);
       }
     };
-    // 行内输入框回车 = 记下（跟点按钮一样）
+    // 行内输入框回车：拿货框=记下，结案框=结案
     $("pbRestockList").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && e.target && e.target.id === "pbTkInlineNum") {
+      if (!e.target || e.key !== "Enter") {
+        return;
+      }
+      if (e.target.id === "pbTkInlineNum") {
         e.preventDefault();
         var ok = $("pbRestockList [data-tkok]");
         if (ok) {
           ok.click();
         }
+      } else if (e.target.id === "pbClInlineNum") {
+        e.preventDefault();
+        var cok2 = $("pbRestockList [data-closeok]");
+        if (cok2) {
+          cok2.click();
+        }
       }
     });
-    // 进货行：建档 / 重拍 / 删除（左滑露钮；电脑右键）/ 「已建档」清空
+    // 进货行：建档 / 重拍 / 删除（三颗都常显，2026-12-01 老板）/ 「已建档」清空
     $("pbNewList").onclick = function (e) {
-      if (state.swipeEl && !e.target.closest(".pb-swipedel")) {
-        swipeClose(); // 有展开的行：点别处先收起
-      }
       var sdel = e.target.closest("[data-sdel]");
       if (sdel) {
         var se = state.cardMap[sdel.getAttribute("data-sdel")];
-        swipeClose();
         if (se) {
           delCard(se);
         }
@@ -1128,22 +1132,6 @@
         repickCard(entry);
       }
     };
-    // 电脑端删除：右键行 → 确认 → 删（只在有鼠标的设备上拦，触屏长按不拦——
-    // 跟 app.js 商品列表右键菜单同一条 matchMedia 判定）
-    var HAS_MOUSE = window.matchMedia && window.matchMedia("(hover: hover)").matches;
-    if (HAS_MOUSE) {
-      $("pbNewList").addEventListener("contextmenu", function (e) {
-        var row = e.target.closest("[data-ctxdel]");
-        if (!row) {
-          return;
-        }
-        e.preventDefault();
-        var entry = state.cardMap[row.getAttribute("data-ctxdel")];
-        if (entry && window.confirm("删除这条未建档记录？（" + (entry.it.name || "没写名称") + "）删了就找不回来。")) {
-          delCard(entry);
-        }
-      });
-    }
     // 快速记 sheet：拍照 / 记下 / 关
     $("pbNtPhoto").onclick = function () {
       var inp = document.createElement("input");
@@ -1183,7 +1171,6 @@
   }
 
   // ---------- 起手 ----------
-  bindSwipe($("pbNewList"));
   bind();
   // 板子屏 #screen-pb 骨架默认就是「补货」页签态（HTML 里 pane/fab 已带 hidden），
   // 不用 setMode —— 快速记一笔进来（app.js show("screen-pb") + pbQuickNote）才摆板子。

@@ -457,9 +457,7 @@
     }
 
     function buildLiveListText() {
-      const rows = state.livePlan
-        .filter((r) => r.code && stateProduct(r.code))
-        .sort((a, b) => a.group_no - b.group_no || a.slot_no - b.slot_no);
+      const rows = liveCopyRows();
       const lines = [];
       let curGroup = 0;
       for (const r of rows) {
@@ -477,6 +475,75 @@
         lines.push(name ? `${num}号 ${r.code} ${name}` : `${num}号 ${r.code}`);
       }
       return lines.join("\n");
+    }
+
+    // 三个复制出口共用的取行口径：只认库里有的编号（跟原来的清单、编号角标一致），
+    // 按组号/格子号排。空组占位行（slot_no:0、code 空）天然被 filter 掉。
+    function liveCopyRows() {
+      return state.livePlan
+        .filter((r) => r.code && stateProduct(r.code))
+        .sort((a, b) => a.group_no - b.group_no || a.slot_no - b.slot_no);
+    }
+
+    // 「复制清单 ▾」下拉（2026-12-02）：菜单标签压在 4 字内——
+    // showImageCtxMenu 贴右缘按 180px 估算位置，标签长了右边会被裁；详细解释放 title。
+    function showLiveCopyMenu(btn) {
+      const rect = btn.getBoundingClientRect();
+      showImageCtxMenu(rect.left, rect.bottom, [
+        {
+          label: "全部编号",
+          title: "排品里全部有效编号，英文逗号分隔（按分组、格子顺序）",
+          run: copyLiveCodes,
+        },
+        {
+          label: "分组信息",
+          title: "按组列出序号、编号、名称（原来的「复制清单」）",
+          run: copyLiveGroupText,
+        },
+        {
+          label: "完整信息",
+          title: "按商品列表当前可见列复制，带表头，跟商品列表「复制选中」同款",
+          run: copyLiveProducts,
+        },
+      ]);
+    }
+
+    // 1) 全部编号：逗号分隔。不去重——"全部"按字面走，同款在多组各占一格就各算一次。
+    function copyLiveCodes() {
+      const rows = liveCopyRows();
+      if (!rows.length) {
+        toast("没有可复制的排品");
+        return;
+      }
+      copyText(rows.map((r) => r.code).join(","), `已复制 ${rows.length} 个编号 ✅`);
+    }
+
+    // 2) 分组信息：原来的复制清单，输出格式一个字不动
+    function copyLiveGroupText() {
+      const text = buildLiveListText();
+      if (!text) {
+        toast("没有可复制的排品");
+        return;
+      }
+      copyText(text, "清单已复制 ✅");
+    }
+
+    // 3) 完整信息：跟商品列表 copySelectedProducts / copyStarList 同一套
+    // 「表头 + 当前可见列 + Tab 分隔」，只是数据源换成排品（按格子顺序）。
+    function copyLiveProducts() {
+      const rows = liveCopyRows().map((r) => stateProduct(r.code));
+      if (!rows.length) {
+        toast("没有可复制的排品");
+        return;
+      }
+      const keys = PRODUCT_FIELDS.map((f) => f.key).filter((k) => visList.has(k));
+      const lines = [
+        keys.map((k) => PRODUCT_FIELDS.find((f) => f.key === k).label).join("\t"),
+      ];
+      for (const row of rows) {
+        lines.push(keys.map((k) => cellValue(row, k)).join("\t"));
+      }
+      copyText(lines.join("\n"), `已复制 ${rows.length} 行完整信息 ✅`);
     }
 
     function removeLiveGroup(groupNo) {
@@ -737,14 +804,7 @@
       }
       const cpy = $("liveCopyListBtn");
       if (cpy) {
-        cpy.onclick = () => {
-          const text = buildLiveListText();
-          if (!text) {
-            toast("没有可复制的排品");
-            return;
-          }
-          copyText(text, "清单已复制 ✅");
-        };
+        cpy.onclick = (e) => showLiveCopyMenu(e.currentTarget);
       }
       const area = $("liveGridArea");
       if (area) {

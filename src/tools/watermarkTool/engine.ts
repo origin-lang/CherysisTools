@@ -240,7 +240,16 @@ export async function applyWatermark(
   p: WmParams,
   fmt: "follow" | "png" | "jpeg",
   srcExt: string,
-  opts?: { sizeScale?: number; jpegQuality?: number; square?: boolean; maxSide?: number },
+  opts?: {
+    sizeScale?: number;
+    jpegQuality?: number;
+    square?: boolean;
+    maxSide?: number;
+    /** 编号角标（2026-12-02 老板：有水印的地方都加编号）：传了就在左上角叠一个
+     *  半透明黑底 + 白字的编号。不传/空串 = 不加（工具箱那几类任意图保持原样）。
+     *  用独立字段，绝不写进 p.text（那是全局共享偏好，塞进去会污染下次导出）。 */
+    badgeText?: string;
+  },
 ): Promise<{ buf: Buffer; ext: string }> {
   const meta = await sharp(src, { limitInputPixels: false }).metadata();
   // orientation 5~8 = 旋转 90°/270°，摆正后宽高互换 —— 水印层必须按摆正后的尺寸算
@@ -321,6 +330,17 @@ export async function applyWatermark(
   const op = ps.opacity / 100;
   for (const inst of instances) {
     blendTile(buf, W, H, tiles.get(inst.scale)!, inst.cx, inst.cy, op);
+  }
+
+  // 4.5) 编号角标（老板 2026-12-02 改选 E 档：底部居中 · 半透明黑底 + 白字）。
+  //  必须在编码前混进同一块 raw buffer（不二次 composite/重编码）。字号按图宽自适应
+  //  （~3.2%，跟选样一致）：大图大字、小图小字，缩到 1600 后依旧看得清。
+  //  sizeScale（表格 3×）也作用到角标——图在 Excel 里只有 88px，不放大看不见。
+  const badge = opts && String(opts.badgeText || "").trim();
+  if (badge) {
+    const font = Math.max(16, Math.round(W * 0.032 * mult));
+    const margin = Math.round(W * 0.025 * mult);
+    await blendBadge(buf, W, H, badge, font, margin);
   }
 
   // 5) 编码
@@ -478,6 +498,53 @@ function blendTile(
       dst[di] = dst[di] * inv + tile.data[ti] * a;
       dst[di + 1] = dst[di + 1] * inv + tile.data[ti + 1] * a;
       dst[di + 2] = dst[di + 2] * inv + tile.data[ti + 2] * a;
+    }
+  }
+}
+
+/**
+ * 底部居中编号角标（E 档：半透明黑底 + 白字，老板 2026-12-02 改选）。
+ * 先把角标渲染成一块"刚好包住"的 RGBA 小瓦片（底 alpha=0.45、字不透明），
+ * 再按像素混进 dst 的底部中间（左右居中、离底 margin）。SVG 的 escape 自己处理（编号只含字母数字，安全）。
+ */
+async function blendBadge(
+  dst: Buffer,
+  dw: number,
+  dh: number,
+  text: string,
+  font: number,
+  margin: number,
+): Promise<void> {
+  const pad = Math.round(font * 0.55);
+  const tw = Math.ceil(text.length * font * 0.62 + pad * 2);
+  const th = Math.ceil(font + pad * 1.4);
+  const rx = Math.round(font * 0.25);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${tw}" height="${th}">` +
+    `<rect x="0" y="0" width="${tw}" height="${th}" rx="${rx}" fill="#000" fill-opacity="0.45"/>` +
+    `<text x="${pad}" y="${Math.round(th / 2 + font * 0.35)}" ` +
+    `font-family="Arial,Helvetica,sans-serif" font-size="${font}" font-weight="700" fill="#fff">` +
+    text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") +
+    `</text></svg>`;
+  const t = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const data = t.data;
+  const x0 = Math.max(0, Math.round((dw - tw) / 2));
+  const y0 = Math.max(0, dh - margin - th);
+  const x1 = Math.min(dw, x0 + tw);
+  const y1 = Math.min(dh, y0 + th);
+  for (let y = y0; y < y1; y++) {
+    let di = (y * dw + x0) * 4;
+    // 瓦片第一列对应 dst 的 x0（居中起点），故列偏移从 0 起
+    let ti = (y - y0) * tw * 4;
+    for (let x = x0; x < x1; x++, di += 4, ti += 4) {
+      const a = data[ti + 3] / 255;
+      if (a <= 0) {
+        continue;
+      }
+      const inv = 1 - a;
+      dst[di] = dst[di] * inv + data[ti] * a;
+      dst[di + 1] = dst[di + 1] * inv + data[ti + 1] * a;
+      dst[di + 2] = dst[di + 2] * inv + data[ti + 2] * a;
     }
   }
 }

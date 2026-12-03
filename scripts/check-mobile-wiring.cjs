@@ -81,6 +81,8 @@ const DYNAMIC_IDS = new Set([
   // 行内到货输入框（purchaseboard.js，2026-11-29 两步弹层撤掉后改成行内展开）：
   // 点「＋到货」时才由 renderRestock() 现建，index.html 里没有骨架。
   "pbTkInlineNum",
+  // 行内「结案·实拿几件」输入框（purchaseboard.js，2026-12-01 补货行结案）：同上，动态生成。
+  "pbClInlineNum",
 ]);
 
 /**

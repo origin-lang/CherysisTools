@@ -826,6 +826,68 @@
     }
   }
 
+  // ---------- 复制全部编号（2026-12-02，跟电脑端「复制清单 ▾ → 全部编号」同口径）----------
+  // https 走 clipboard；局域网 http 下 navigator.clipboard 根本不存在 → textarea + execCommand
+  // 兜底才是常用路径，别把它当"备用"（跟 orderstat.js / restock.js 同一套）。
+  function copyTextToClipboard(text, msg) {
+    var done = msg || "已复制 ✅";
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        function () {
+          API.toast(done);
+        },
+        function () {
+          copyTextFallback(text, done);
+        },
+      );
+    } else {
+      copyTextFallback(text, done);
+    }
+  }
+  function copyTextFallback(text, done) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    API.toast(ok ? done : "复制失败，手动选区复制");
+  }
+
+  /** 排品里全部有效编号：按组/格子顺序、英文逗号分隔、库里没有的不复制、同款重复保留 */
+  function copyAllCodes() {
+    var rows = [];
+    for (var i = 0; i < state.plan.length; i++) {
+      var r = state.plan[i];
+      if (r.code && productOf(r.code)) {
+        rows.push(r);
+      }
+    }
+    rows.sort(function (a, b) {
+      return (
+        Number(a.group_no) - Number(b.group_no) ||
+        Number(a.slot_no) - Number(b.slot_no)
+      );
+    });
+    if (!rows.length) {
+      API.toast("没有可复制的排品");
+      return;
+    }
+    var codes = [];
+    for (var j = 0; j < rows.length; j++) {
+      codes.push(rows[j].code);
+    }
+    copyTextToClipboard(codes.join(","), "已复制 " + rows.length + " 个编号 ✅");
+  }
+
   function bind() {
     var tab = $("tabLive");
     if (tab) {
@@ -982,6 +1044,14 @@
         render();
         scheduleSave();
         API.toast("格子清空了（" + nos.length + " 组都留着）");
+      };
+    }
+    // ---- 复制全部编号（2026-12-02）----
+    var copyCodes = $("liveCopyCodes");
+    if (copyCodes) {
+      copyCodes.onclick = function () {
+        closeSheet();
+        copyAllCodes();
       };
     }
     // ---- 配置（编号怎么标）----

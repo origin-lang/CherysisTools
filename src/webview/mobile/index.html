@@ -674,6 +674,11 @@
           <!-- 生成长图（2026-11-25 晚从底栏搬进来）：生成整张九宫格长图，会排队跑一会儿。
                ⚠️ 主标题要单独一个 #liveGenLongT：live.js 的 setGenBusy 生成中会把字换成「生成中…」，
                   直接改整个按钮的 textContent 会把下面那行说明冲掉。 -->
+          <!-- 复制全部编号（2026-12-02）：口径跟电脑端「复制清单 ▾ → 全部编号」一致 ——
+               按分组/格子顺序、英文逗号分隔、库里没有的编号不复制、同款重复保留。 -->
+          <button id="liveCopyCodes" class="lv-opt" type="button">
+            <span>复制全部编号</span><em>按分组、格子顺序，英文逗号分隔</em>
+          </button>
           <button id="liveGenLong" class="lv-opt" type="button">
             <span id="liveGenLongT">生成长图</span><em>整张九宫格长图 · 点了开始排队生成</em>
           </button>

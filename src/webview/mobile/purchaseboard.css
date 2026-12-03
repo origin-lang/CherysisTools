@@ -164,6 +164,21 @@
 .pb-takebtn:active {
   opacity: 0.75;
 }
+/* 结案钮：跟「＋到货」并排常显（2026-12-01 老板：不要左滑，两颗钮直接露）。
+   中性色纯文字，跟绿字的「＋到货」区分开，表示这是收尾操作不是加货。 */
+.pb-closebtn {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 9px 6px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pb-closebtn:active {
+  opacity: 0.75;
+}
 /* 空态：一行灰字，不留一片白 */
 .pb-empty {
   padding: 26px 14px;
@@ -228,39 +243,21 @@ details[open].pb-arched > summary::before {
 .pb-arch:active {
   opacity: 0.75;
 }
-.pb-swipe {
-  position: relative;
-  overflow: hidden;
-}
-/* 底下露出的删除钮：行没滑开时被滑动层盖住 */
-.pb-swipedel {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  right: 0;
-  width: 72px;
+/* 删除钮：跟建档一样常显的红字纯文字（2026-12-01 老板：删除和建档一样全展示） */
+.pb-delbtn {
+  flex: 0 0 auto;
   min-height: 0;
-  padding: 0;
+  padding: 9px 6px;
   border: none;
-  border-radius: 10px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 14px;
+  background: none;
+  color: var(--danger);
+  font-size: 13.5px;
   font-weight: 600;
 }
-/* 滑动层：不透明底色遮住红钮；展开/回弹走 transition，跟手拖动时关掉 */
-.pb-swipe > .pb-row {
-  position: relative;
-  z-index: 1;
-  background: var(--bg);
-  transition: transform 0.18s ease-out;
+.pb-delbtn:active {
+  opacity: 0.75;
 }
-.pb-swipe.dragging > .pb-row {
-  transition: none;
-}
-.pb-swipe > .pb-row[style*="translate"] {
-  /* 拖动中无所谓，展开态由 js 直接写 transform */
-}
+/* 左滑删除样式已撤（2026-12-01 老板：删除/建档两颗钮常显并排） */
 /* 「＋ 快速记一笔」从页签底下的大按钮改成右下角悬浮圆钮
    （2026-11-29 老板：跟直播拍品那边一样）。规格照抄 .lv-fab。
    ⚠️ 只在**窄屏**给屏挂 position:relative（fab 的定位父级）：宽屏（≥820）抽屉屏是
@@ -392,7 +389,9 @@ details[open].pb-arched > summary::before {
   color: var(--fg);
 }
 .pb-takeinline .pb-tkok,
-.pb-takeinline .pb-tkcancel {
+.pb-takeinline .pb-tkcancel,
+.pb-takeinline .pb-clok,
+.pb-takeinline .pb-clcancel {
   flex: 0 0 auto;
   min-height: 0;
   padding: 6px 4px;
@@ -406,6 +405,18 @@ details[open].pb-arched > summary::before {
 }
 .pb-takeinline .pb-tkcancel {
   color: var(--muted);
+}
+/* 2026-12-01 补货行结案：结案框确认钮（实拿后强行退场）；「改成」已撤，结案本身即覆盖 */
+.pb-takeinline .pb-clok {
+  color: var(--brand);
+}
+.pb-takeinline .pb-clcancel {
+  color: var(--muted);
+}
+/* 结案框提示字可能长一点（「实拿几件（0=不补）」），放宽不挤输入框 */
+.pb-clinline > span {
+  white-space: nowrap;
+  font-size: 12.5px;
 }
 
 /* ---------- 快速记一笔 sheet ---------- */

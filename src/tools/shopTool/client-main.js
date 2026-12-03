@@ -1625,8 +1625,42 @@ function openLightboxMenu(e, code, idx) {
       );
     },
   };
-  const items = [
-    copyItem,
+  const items = [copyItem];
+  // 图库右键粘贴：复用 client-product.js 的 readClipboardImageDataURL（脚本顺序
+  // core→product→main，共享全局，运行时可调用），跟 Ctrl+V/拖入走同一条落图链路。
+  // 这里必须带 target —— 当前停在哪个页签就贴进哪个夹子（列表右键那处没带，只进卖家图）。
+  if (
+    navigator.clipboard &&
+    navigator.clipboard.read &&
+    typeof readClipboardImageDataURL === "function"
+  ) {
+    items.push({
+      label: "📥 粘贴图片",
+      run: () => {
+        readClipboardImageDataURL()
+          .then((data) => {
+            if (data) {
+              post({
+                type: "receiveImageData",
+                code,
+                items: [{ name: `paste_${Date.now()}`, data }],
+                target: show ? "show" : "",
+              });
+            } else {
+              toast("剪贴板里没有图片");
+            }
+          })
+          .catch((err) => {
+            toast(
+              err && err.message === "noimage"
+                ? "剪贴板里没有图片"
+                : "❌读取剪贴板失败：权限被拒",
+            );
+          });
+      },
+    });
+  }
+  items.push(
     {
       label: "🗑️ 删除图片",
       danger: true,
@@ -1658,7 +1692,7 @@ function openLightboxMenu(e, code, idx) {
       label: "📂 打开图片文件夹",
       run: () => post({ type: "openImageFile", code, target: show ? "show" : "" }),
     },
-  ];
+  );
   // 记住是哪张图的菜单：图载入完只有对得上这张才去点亮那一项
   state.lbCopyItem = copyItem;
   state.lbCopyKey = key;
