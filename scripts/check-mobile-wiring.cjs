@@ -50,6 +50,13 @@ const DYNAMIC_IDS = new Set([
   "rsSearch",
   "rsNewBtn",
   "rsQn",
+  // 买家秀快查（showcase.js，2026-12-04）：#scQ / #scGo / #scResult 骨架在 index.html
+  // 里受闸门保护；商品卡里的张数 / 导入钮 / 买家秀区 / 空态大按钮是 renderProduct/
+  // renderShow() 现画的，放这份豁免。
+  "scAdd",
+  "scCount",
+  "scShow",
+  "scEmptyAdd",
   // 扫条码（scan.js，2026-10-18 晚）：整块遮罩由 ensureDom() 现建，html 里没有骨架。
   // ⚠️ 豁免只给 scan.js **自己**建的这些；rsDWbScan / rsSearchScan 是挂在
   //    restock.js 渲染出的内容里的，同样由 JS 现画 —— 一并放这儿。

@@ -32,6 +32,8 @@
     { id: "orderstat", icon: "📊", name: "订单解析", screen: "screen-orderstat" },
     // 图片水印（2026-11-30）：选图逐张打水印，长按存相册
     { id: "wmtool", icon: "🖼️", name: "图片水印", screen: "screen-wmtool" },
+    // 买家秀快查（2026-12-04）：直播中搜编号/名称直接看+导买家秀，商品只读
+    { id: "showcase", icon: "📸", name: "买家秀", screen: "screen-showcase" },
   ];
 
   function render() {
@@ -86,8 +88,11 @@
 
   var tab = $("tabTools");
   if (tab) {
+    // 2026-12-04 老板：点了工具里某一个功能（如买家秀）→ 切去商品 → 再点工具 tab，
+    // 要回到刚才那个子屏，不是列表页（「其他工具也是一样的」）。
+    // lastToolScreen 由 app.js show() 记账（任何 tabTools 屏都记），没记录就回列表页。
     tab.onclick = function () {
-      API.show("screen-tools");
+      API.show(API.lastToolScreen());
     };
   }
 

@@ -2659,7 +2659,8 @@ img.ncp-thumb[hidden] {
   #screen-tools,
   #screen-retcheck,
   #screen-export,
-  #screen-import {
+  #screen-import,
+  #screen-showcase {
     position: fixed;
     top: 0;
     right: 0;

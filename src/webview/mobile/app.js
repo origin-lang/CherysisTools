@@ -3844,8 +3844,13 @@
   }
 
   /** 买家秀灯箱：独立的图序列（不带卖家图），复用现有灯箱的翻图/缩放/删除 */
-  function openShowViewer(code, name) {
-    var names = (state.detail && state.detail.code === code && state.detail.showImgs) || [];
+  function openShowViewer(code, name, namesOverride) {
+    // namesOverride：买家秀快查屏（showcase.js）自己拉好的清单——它不经过详情页，
+    // state.detail 不是这个商品，得把清单带进来（2026-12-04）
+    var names =
+      namesOverride ||
+      (state.detail && state.detail.code === code && state.detail.showImgs) ||
+      [];
     if (!names.length) {
       return;
     }
@@ -4084,8 +4089,12 @@
     var deletable = !!name;
     $("viewerDel").style.display = deletable ? "" : "none";
     $("viewerRetake").style.display = "none"; // 已上传的图没有「重拍」一说
-    // 买家秀模式才露「＋ 加买家秀」：看着买家秀就能继续加，不用退出去找入口
-    $("viewerAdd").style.display = v.show ? "" : "none";
+    // 买家秀模式才露「＋ 加买家秀」：看着买家秀就能继续加，不用退出去找入口。
+    // ⚠️ 买家秀快查屏（showcase.js）也会开这个灯箱，但它的 state.detail 不是这个商品 ——
+    //    这里要是照旧露出来，uploadShowFiles 会拿 state.detail.code 把图传到**别的商品**去。
+    //    所以只在详情页正开着同一款时才露（快查屏有自己的导入按钮）。
+    $("viewerAdd").style.display =
+      v.show && state.detail && state.detail.code === v.code ? "" : "none";
     var multi = total > 1;
     $("viewerPrev").style.display = multi ? "" : "none";
     $("viewerNext").style.display = multi ? "" : "none";
@@ -4184,6 +4193,7 @@
       if (state.detail && state.detail.code === code) {
         loadShowImages(code);
       }
+      notifyShowChanged(code); // 买家秀快查屏（showcase.js）正看着的话，让它重拉清单
       return;
     }
     state.imgStatsLoaded = false; // 图数变了，下次用「有无图片」筛选时重新统计
@@ -4297,6 +4307,64 @@
       })
       .catch(function () {
         toast("生成水印失败，稍后再试", true);
+      });
+  }
+
+  /**
+   * 长按菜单「复制这张」（2026-12-04 老板：保存这张/保存水印旁边加个复制）：
+   * 原图转 PNG 塞进剪贴板。剪贴板只认 PNG、盘里是 jpg → canvas 转一道。
+   * Safari/iOS 有手势窗口的规矩：write() 必须在用户点的同一拍里发起，等 canvas
+   * 出 blob 再写会被判「非手势」拒掉 —— 所以先把 Promise 整个塞进 ClipboardItem
+   * （值允许是 Promise：先挂上、图到账才真正落剪贴板）；不认 Promise 值的浏览器
+   * （老 Chrome）在构造时就同步抛错，退回「blob 到手再写」。
+   */
+  function copyCoverImage() {
+    var d = state.detail;
+    if (!d || !d.cur) {
+      return;
+    }
+    if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem) {
+      // 非 https（局域网 IP 直开）没有剪贴板 API，跟采购那边 execCommand 兜底一个道理
+      toast("这个浏览器不支持复制图片（用 Edge/Chrome，或走外网 https）", true);
+      return;
+    }
+    var code = d.code;
+    var name = d.cur;
+    toast("复制中…");
+    var blobReady = new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        var cv = document.createElement("canvas");
+        cv.width = img.naturalWidth;
+        cv.height = img.naturalHeight;
+        cv.getContext("2d").drawImage(img, 0, 0);
+        cv.toBlob(function (b) {
+          if (b) {
+            resolve(b);
+          } else {
+            reject(new Error("toblob"));
+          }
+        }, "image/png");
+      };
+      img.onerror = function () {
+        reject(new Error("load"));
+      };
+      img.src = imgUrl(code, name, "full");
+    });
+    var writing;
+    try {
+      writing = navigator.clipboard.write([new ClipboardItem({ "image/png": blobReady })]);
+    } catch (err) {
+      writing = blobReady.then(function (b) {
+        return navigator.clipboard.write([new ClipboardItem({ "image/png": b })]);
+      });
+    }
+    writing
+      .then(function () {
+        toast("已复制 " + name);
+      })
+      .catch(function () {
+        toast("复制失败，稍后再试", true);
       });
   }
 
@@ -6143,6 +6211,7 @@
     "screen-retcheck": 1,
     "screen-export": 1,
     "screen-import": 1,
+    "screen-showcase": 1, // 买家秀快查（2026-12-04 老板：宽屏别全屏铺满，跟其他工具一样右侧抽屉）
   };
   function show(id) {
     // 宽屏看详情/新建/设置/直播时列表**不关**：面板从右边滑出来，左边那份列表还在
@@ -6164,6 +6233,12 @@
     // 详情 / 新建都算「商品」那一格（它们是从商品页点进去的），进货那两屏算「进货」那一格 ——
     // 底下亮着「设置」而人正在看商品详情，那才是真的怪。
     var wantTab = TAB_OF_SCREEN[id] || "tabProducts";
+    // 工具页记忆（2026-12-04 老板：点了工具里某一个功能 → 切商品 → 回工具 tab，
+    // 应该回到刚才那个子屏而不是列表页；「其他工具也是一样的」）：
+    // 任何工具子屏（含 screen-tools 本身）都记下来，toolkit.js 点工具 tab 时回这里。
+    if (wantTab === "tabTools") {
+      state.lastToolScreen = id;
+    }
     var tabs = document.querySelectorAll("#tabbar .tb");
     for (var j = 0; j < tabs.length; j++) {
       tabs[j].classList.toggle("on", tabs[j].id === wantTab);
@@ -7232,10 +7307,14 @@
       viewerImg = null;
     };
     $("viewerDel").onclick = deleteViewerImage;
-    // 详情页封面长按菜单（2026-11-23）
+    // 详情页封面长按菜单（2026-11-23；2026-12-04 加「复制这张」）
     $("dImgSave").onclick = function () {
       closeImgSheet();
       saveCoverImage("raw");
+    };
+    $("dImgCopy").onclick = function () {
+      closeImgSheet();
+      copyCoverImage();
     };
     $("dImgWm").onclick = function () {
       closeImgSheet();
@@ -7572,6 +7651,20 @@
   // ---------- 独立功能文件的接入缝（进货单等）----------
   // 只暴露「主页面独有的」：取元素 / 发消息 / 弹提示 / 切屏 / 查商品 / 图片地址 / 注册屏幕 / 订阅回包。
   // 功能自己的状态与渲染都在它自己的文件里，不进这里 —— 这条缝很窄，是为了以后能整体摘掉一个功能。
+
+  /** 买家秀变化通知缝（2026-12-04 买家秀快查屏）：灯箱里删了图，正开着这块数据的
+      独立屏（showcase.js）注册一个回调就能重拉清单。没注册 = 什么都不发生。 */
+  var showChangedCbs = [];
+  function notifyShowChanged(code) {
+    for (var i = 0; i < showChangedCbs.length; i++) {
+      try {
+        showChangedCbs[i](code);
+      } catch (e) {
+        /* 回调炸了别拖垮主链 */
+      }
+    }
+  }
+
   window.Cherysis = {
     $: $,
     esc: esc,
@@ -7590,6 +7683,89 @@
     /** 订阅一种回包消息（可挂多个；同类型消息也会照常走主链） */
     on: function (type, fn) {
       (msgHooks[type] || (msgHooks[type] = [])).push(fn);
+    },
+    /**
+     * 买家秀快查的搜索：复用商品列表的匹配规则（parseCodeQuery/matchCodeQuery、名称档
+     * 空格 OR、全部档跨列 OR + KEYWORD_FIELDS），但**只读 state.products，不碰
+     * state.q/scope/filters/sort** —— 买家秀搜过的东西不会把商品列表的筛选状态搅乱，
+     * 反过来列表那边筛剩几款也不影响这里全库搜索（2026-12-04 老板选的 B）。
+     * @param scope code=编号口径（支持 A1~A33 区间）/ name=名称口径；
+     *        all=跨列整句（界面已撤掉「全部」档，只留给多命中回查按编号反查用）
+     */
+    searchProducts: function (q, scope) {
+      var raw = String(q === undefined || q === null ? "" : q).trim();
+      if (!raw) {
+        return [];
+      }
+      var list = state.products || [];
+      var sc = String(scope || "all");
+      if (sc === "code") {
+        var cq = parseCodeQuery(raw);
+        if (cq.bad) {
+          return [];
+        }
+        return list.filter(function (p) {
+          return matchCodeQuery(p.code, cq);
+        });
+      }
+      if (sc === "name") {
+        // 跟列表名称档同口径：空格分词 OR，命中词多的排前（平手保持原顺序）
+        var terms = raw.toLowerCase().split(/[\s\u3000]+/).filter(Boolean);
+        var scored = [];
+        for (var i = 0; i < list.length; i++) {
+          var nm = String(
+            list[i].name === undefined || list[i].name === null ? "" : list[i].name,
+          ).toLowerCase();
+          var hit = 0;
+          for (var t = 0; t < terms.length; t++) {
+            if (nm.indexOf(terms[t]) >= 0) {
+              hit++;
+            }
+          }
+          if (hit) {
+            scored.push({ p: list[i], h: hit });
+          }
+        }
+        scored.sort(function (a, b) {
+          return b.h - a.h;
+        });
+        return scored.map(function (x) {
+          return x.p;
+        });
+      }
+      // 全部：整句子串跨列 OR（跟列表「关键词」档一致；不拆空格）
+      var low = raw.toLowerCase();
+      return list.filter(function (p) {
+        for (var i = 0; i < KEYWORD_FIELDS.length; i++) {
+          var v = String(
+            p[KEYWORD_FIELDS[i]] === undefined || p[KEYWORD_FIELDS[i]] === null
+              ? ""
+              : p[KEYWORD_FIELDS[i]],
+          ).toLowerCase();
+          if (v.indexOf(low) >= 0) {
+            return true;
+          }
+        }
+        return false;
+      });
+    },
+    /** 编号档的表达式错在哪（区间写反/前缀混用等）；返回空串=没问题 */
+    codeQueryError: function (q) {
+      var cq = parseCodeQuery(String(q === undefined || q === null ? "" : q));
+      return cq.bad ? cq.msg : "";
+    },
+    /** 打开买家秀灯箱（跟详情页同一套：翻图/缩放/删除）；names 由调用方给
+        （买家秀快查屏自己的清单快照，2026-12-04）。 */
+    openShowViewer: function (code, name, names) {
+      openShowViewer(code, name, names);
+    },
+    /** 订阅买家秀变化（灯箱里删图后）—— 买家秀快查屏据此重拉清单 */
+    onShowChanged: function (cb) {
+      showChangedCbs.push(cb);
+    },
+    /** 最近一次看过的工具屏（show() 里记的）—— 点工具 tab 回这里而不是列表页 */
+    lastToolScreen: function () {
+      return state.lastToolScreen || "screen-tools";
     },
     /** 把 base64 存成本地文件（导入导出屏下载 xlsx 用；跟水印 zip 同一个出口） */
     saveB64As: function (b64, name, mime) {

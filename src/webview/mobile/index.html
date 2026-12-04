@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="/impexp.css" />
     <link rel="stylesheet" href="/orderstat.css" />
     <link rel="stylesheet" href="/wmtool.css" />
+    <link rel="stylesheet" href="/showcase.css" />
     <!-- ===== 加到主屏幕（PWA-lite）=====
          手机浏览器「添加到主屏幕」后变成全屏图标，没有地址栏。只有 manifest + 这几个 meta，
          **没有 service worker**（667 是局域网纯 HTTP，浏览器不给注册 SW；也正因如此，
@@ -1136,16 +1137,22 @@
          底部那条批量栏已撤（老板：有右键菜单就不用右下角那排按钮）。 -->
     <div id="ctxMenu" class="ctxmenu" hidden></div>
     <div id="ctxSub" class="ctxmenu ctxsub" hidden></div>
-    <!-- 详情页封面长按菜单（2026-11-23 老板要的）：保存这张 / 保存水印 / 删除这张。
+    <!-- 详情页封面长按菜单（2026-11-23 老板要的）：保存这张 / 复制这张 / 保存水印 / 删除这张。
          骨架放 body 级（跟 fieldSheet 一样），不进 #screen-detail —— 那屏翻页会重画表单区；
          样式复用 .sheetbg/.sheet 的遮罩与上滑，行样式在 style.css 的 #dImgSheet 段。 -->
     <div id="dImgSheet" class="sheetbg">
       <div class="sheet">
         <p id="dImgTitle" class="dimg-title"></p>
         <button id="dImgSave" class="dimg-act" type="button">保存这张</button>
+        <button id="dImgCopy" class="dimg-act" type="button">复制这张</button>
         <button id="dImgWm" class="dimg-act wm" type="button">保存水印</button>
         <button id="dImgDel" class="dimg-act bad" type="button">删除这张</button>
       </div>
+    </div>
+    <!-- 买家秀屏右键菜单：只有「粘贴图片」一项（老板选的 E：不加 Ctrl+V 那条）。
+         位置由 showcase.js 按鼠标坐标摆，body 级避免被屏内容裁掉。 -->
+    <div id="scCtxMenu" class="sc-ctx" hidden>
+      <button id="scPaste" class="sc-ctx-item" type="button">📋 粘贴图片</button>
     </div>
     <!-- 大图查看：多张图时左右箭头翻（手机上滑容易误触，按钮更明确；桌面还能按 ← → 和 Esc） -->
     <div id="viewer" class="viewer">
@@ -1463,6 +1470,45 @@
       </main>
     </section>
 
+    <!-- ===== 买家秀快查（2026-12-04，showcase.js）=====
+         直播中快速看/导买家秀：搜索编号/名称 → 商品只读卡 → 买家秀大图往下滚。
+         搜索行常驻屏底（不用回顶就能连续搜），带清空叉（有内容才露）。
+         商品信息只读（点不进编辑，不碰商品那套增删改）；清单/上传/删除/灯箱全部
+         复用详情页现成接口（/api/images?show=1、receiveImageData、deleteImageFile、
+         openShowViewer）—— 骨架只放结果容器和底部搜索行，内容全在 showcase.js 里画。 -->
+    <section id="screen-showcase" class="screen">
+      <header class="bar">
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">买家秀</span>
+      </header>
+      <main class="content">
+        <div id="scResult"></div>
+      </main>
+      <div class="sc-search">
+        <!-- 「搜哪一列」：只留编号/名称两档（老板 2026-12-04 定的，不要「全部」）。
+             匹配规则由 app.js searchProducts 复用列表那套，但不动列表的筛选/排序状态 -->
+        <select id="scScope" class="sc-scope" title="搜哪一列">
+          <option value="code">编号</option>
+          <option value="name">名称</option>
+        </select>
+        <input id="scQ" type="text" placeholder="如 A103，也可 A1~A33 区间" autocomplete="off" />
+        <button id="scClear" class="s-clear" type="button" aria-label="清掉搜索" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+        <button id="scGo" type="button">搜索</button>
+      </div>
+      <!-- 拖拽投放层（电脑端）：拖图/拖文件夹进来整屏虚线提示，松手导入。
+           pointer-events:none 别挡事件，drop 落到底下的屏上冒泡给 section 接。 -->
+      <div id="scDrop" class="sc-drop" hidden>
+        <div class="sc-drop-tip">松手，导入这里的图片 / 文件夹</div>
+      </div>
+    </section>
+
     <!-- ===== 退货核对（2026-10-20，retcheck.js）=====
          粘贴一批条形码做「退货清单」→ 摄像头连续扫：
          在清单里（要退的）= 红 + 高音 + 尬住等「知道了」；不在 = 绿 + 低音，自动下一个。
@@ -1589,5 +1635,7 @@
     <script src="/orderstat.js"></script>
     <!-- 图片水印：工具箱里的第 5 个工具（2026-11-30），同上 -->
     <script src="/wmtool.js"></script>
+    <!-- 买家秀快查：工具箱里的第 6 个工具（2026-12-04），同上 -->
+    <script src="/showcase.js"></script>
   </body>
 </html>
