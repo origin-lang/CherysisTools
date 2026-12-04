@@ -372,6 +372,8 @@ function main() {
       const raws = [
         "L1~L33", "1~33", "L1", "a1~a33", "A1~L9,L1~L9", "L9~L1", "A1~L9", "L1~33",
         "007", "A", "", "  L1 ~ L33  ", "L10000~L1",
+        // —— 空格分隔（2026-12-03 老板拍板：空格为主、逗号兼容）——
+        "A1~A33 L1~L9", "A001 A002 A003", "L1 ~ L9  L20~L30", "A1 A2 A3,A9",
         // —— 全角：手机中文输入法打出来的就是这些（这几条是本轮踩坑补上的）——
         "A1～A33", "1～33", "A1～A33，B1～B22", "A1、A2", "A1　～　A33", "347～348",
       ];
@@ -407,6 +409,38 @@ function main() {
         const p = deskQ.parseCodeQuery(r);
         if (!p.bad && p.terms.some((t) => t.kind === "range")) {
           fails.push(`编号筛选：${JSON.stringify(r)} 被当成了区间 —— 编号里的短横/「到」应保持子串搜索`);
+        }
+      }
+
+      // 空格为主分隔（2026-12-03）：只比两端一致不够，还得钉行为本身
+      const countRanges = (r) =>
+        deskQ.parseCodeQuery(r).terms.filter((t) => t.kind === "range").length;
+      // ① 空格多段必须真拆成多个区间（旧正则 [,，、;；] 根本不认空格，整个串会被当成一段废掉）
+      for (const [r, want] of [["A1~A33 L1~L9", 2], ["L1 ~ L9  L20~L30", 2], ["A1~A33 L1~L9 B1~B5", 3]]) {
+        const got = countRanges(r);
+        if (got !== want) {
+          fails.push(
+            `编号筛选：空格多段 ${JSON.stringify(r)} 应拆成 ${want} 个区间，实得 ${got} —— ` +
+              `空格分隔没生效（老写法 CODE_LIST_RE 不认空格）`,
+          );
+        }
+      }
+      // ② 空格版与逗号版解析结果必须一致（同一批编号两种写法不该筛出不同结果）
+      for (const r of ["A1~A33 L1~L9", "A001 A002 A003"]) {
+        const sp = JSON.stringify(deskQ.parseCodeQuery(r));
+        const cm = JSON.stringify(deskQ.parseCodeQuery(r.replace(/ /g, ",")));
+        if (sp !== cm) {
+          fails.push(`编号筛选：${JSON.stringify(r)} 空格版与逗号版解析不一致（${sp} ⇄ ${cm}）`);
+        }
+      }
+      // ③ ~ 两侧空格不许把区间拆碎：不吸空格的话「L1 ~ L33」按空格分段 = L1 / ~ / L33 三段全废
+      {
+        const p = deskQ.parseCodeQuery("L1 ~ L33");
+        if (p.bad || countRanges("L1 ~ L33") !== 1) {
+          fails.push(
+            `编号筛选：「L1 ~ L33」应缝回一个区间，实得 bad=${p.bad}、` +
+              `range=${countRanges("L1 ~ L33")} —— ~ 两侧空格没被归一化吸掉`,
+          );
         }
       }
     }

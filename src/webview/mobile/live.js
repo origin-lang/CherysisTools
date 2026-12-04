@@ -543,13 +543,14 @@
 
   // ---------- 生成 ----------
   /**
-   * 三个出口 ↔ 后端消息名。加第四个产物时只动这张表 + index.html 里那一项。
-   * ⚠️ 三条都是**同一份排品数据**（直接把当前 plan 发过去，不等保存落库 ——
+   * 出口 ↔ 后端消息名。加新产物时只动这张表 + index.html 里那一项。
+   * ⚠️ 都是**同一份排品数据**（直接把当前 plan 发过去，不等保存落库 ——
    *    后端本来就用 msg.plan 渲染，落库那一步只是顺手）；
    *    所以刚改完一格马上点生成，出去的就是刚改的那一版。
    */
   var GEN_MSG = {
     grid: "generateLiveGrid",
+    gridzip: "generateLiveGridZip", // 2026-12-03：全部九宫格 → zip 下载链接
     long: "generateLiveLong",
   };
 
@@ -601,6 +602,10 @@
       var on = btns[i].getAttribute("data-mode") === labelMode();
       btns[i].className = on ? "on" : "";
     }
+    var cur = $("liveLabelCur");
+    if (cur) {
+      cur.textContent = { num: "1号", code: "A001", both: "1号 A001", none: "不标" }[labelMode()];
+    }
     var hint = $("liveCfgHint");
     if (hint) {
       var m = labelMode();
@@ -624,13 +629,19 @@
 
   function setGenBusy(on) {
     state.genBusy = !!on;
-    var btn = $("liveGenLong");
-    if (btn) {
-      btn.disabled = !!on;
-      // 只换标题那几个字：整颗按钮的 textContent 会把下面那行 <em> 说明一起冲掉
-      var t = $("liveGenLongT");
-      if (t) {
-        t.textContent = on ? "生成中…" : "生成长图";
+    // 两颗生成入口共用忙碌态（同一把后端任务锁）：都锁住，文案各归各位
+    var pairs = [
+      ["liveGenLong", "liveGenLongT", "生成长图"],
+      ["liveGenAll", "liveGenAllT", "生成全部九宫格"],
+    ];
+    for (var i = 0; i < pairs.length; i++) {
+      var btn = $(pairs[i][0]);
+      if (btn) {
+        btn.disabled = !!on;
+        var t = $(pairs[i][1]);
+        if (t) {
+          t.textContent = on ? "生成中…" : pairs[i][2];
+        }
       }
     }
     var box = $("liveGroups");
@@ -645,7 +656,7 @@
    * ⚠️ skipConfirm 是**手机端专有**的：网页版宿主没有对话框通道，后端那条
    *    「确认输出目录」会一路走到「已取消生成」，表现就是点了没反应。
    */
-  function genStart(kind, groups) {
+  function genStart(kind, groups, opts) {
     var msgType = GEN_MSG[kind] || GEN_MSG.grid;
     if (state.genBusy) {
       API.toast("正在生成，等这一批出完再点", true);
@@ -676,6 +687,10 @@
       //    把 base64 直接推回这台手机；目录相关的确认/选择整块跳过。
       inline: true,
     };
+    if (opts && opts.zip) {
+      // 全部九宫格打包：后端内存出图合一个 zip，不逐张弹图、不写电脑目录
+      payload.zip = true;
+    }
     if (groups && groups.length) {
       payload.groups = groups;
     }
@@ -722,6 +737,14 @@
       }
       if (ph === "done") {
         setGenBusy(false);
+        if (m.zip) {
+          // 打包那一路不逐张弹图（老板 2026-12-03 定的）：只给一条下载链接
+          setLiveHint(
+            "已开始下载 " + Number(m.count || 0) + " 张九宫格的压缩包" +
+              (m.skipped ? "（" + m.skipped + " 组没图，跳过了）" : ""),
+          );
+          return;
+        }
         if (m.inline) {
           // 图已经在弹层里了（liveInlineImage 先到）：这里只收忙碌态 + 改一句提示。
           setLiveHint(
@@ -787,6 +810,18 @@
     API.on("liveInlineImage", function (m) {
       showInline(m);
     });
+    // 全部九宫格打包：后端回一次性下载链接，直接 <a download>（跟水印包/进货单导出同一条）
+    API.on("liveGridZip", function (m) {
+      if (!m || !m.url) {
+        return;
+      }
+      var a = document.createElement("a");
+      a.href = apiUrl(m.url); // 带上 token，否则 /api/dl 会 403
+      a.download = String(m.name || "直播九宫格.zip");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
   }
 
   // ---------- 大图弹层（生成完直接显示 / 关闭） ----------
@@ -826,6 +861,14 @@
     }
   }
 
+  /** 右上角设置菜单：跟组头的底部弹层是两回事，各关各的 */
+  function closeMenu() {
+    var m = $("liveMenu");
+    if (m) {
+      m.hidden = true;
+    }
+  }
+
   // ---------- 复制全部编号（2026-12-02，跟电脑端「复制清单 ▾ → 全部编号」同口径）----------
   // https 走 clipboard；局域网 http 下 navigator.clipboard 根本不存在 → textarea + execCommand
   // 兜底才是常用路径，别把它当"备用"（跟 orderstat.js / restock.js 同一套）。
@@ -862,7 +905,7 @@
     API.toast(ok ? done : "复制失败，手动选区复制");
   }
 
-  /** 排品里全部有效编号：按组/格子顺序、英文逗号分隔、库里没有的不复制、同款重复保留 */
+  /** 排品里全部有效编号：按组/格子顺序、空格分隔（跟编号搜索同口径，粘过去直接能筛）、库里没有的不复制、同款重复保留 */
   function copyAllCodes() {
     var rows = [];
     for (var i = 0; i < state.plan.length; i++) {
@@ -885,7 +928,7 @@
     for (var j = 0; j < rows.length; j++) {
       codes.push(rows[j].code);
     }
-    copyTextToClipboard(codes.join(","), "已复制 " + rows.length + " 个编号 ✅");
+    copyTextToClipboard(codes.join(" "), "已复制 " + rows.length + " 个编号 ✅");
   }
 
   function bind() {
@@ -1002,17 +1045,20 @@
         }
       };
     }
-    // ---- 生成：底栏那颗「生成长图」----
-    // ⚠️ 2026-10-18 凌晨（老板：「手机上不需要支持生成全部九宫格（多张的），电脑更快；
-    //    但可以暴露生成长图」）→ 原来那个三出口下拉（全部九宫格 / HTML 样品 / 一张长图）
-    //    收成一颗按钮，只剩长图。每组那颗「生成这组」留着（单张、够快）。
+    // ---- 生成入口：右上角下拉菜单里的「生成长图 / 生成全部九宫格」----
     var genLong = $("liveGenLong");
     if (genLong) {
       genLong.onclick = function () {
-        // 先把设置层收掉：生成长图是长活儿，得看得见列表和上面那行「生成中…」
-        // （放在 genStart 前面：没填格子时它只弹个 toast，层收掉也不碍事）
-        closeSheet();
+        closeMenu(); // 长活儿要看得见列表和「生成中…」那行提示
         genStart("long", null);
+      };
+    }
+    // 全部九宫格 → zip（2026-12-03 老板）：只给下载链接，不逐张弹图。
+    var genAll = $("liveGenAll");
+    if (genAll) {
+      genAll.onclick = function () {
+        closeMenu();
+        genStart("gridzip", null, { zip: true });
       };
     }
     // ---- 清空所有格子（老板：「也没有全部清除格子的功能」）----
@@ -1020,16 +1066,13 @@
     var cfgClear = $("liveCfgClear");
     if (cfgClear) {
       cfgClear.onclick = function () {
+        closeMenu();
         if (!filledCount()) {
           API.toast("格子本来就是空的");
           return;
         }
         if (!window.confirm("清空所有格子的编号？（组会留着，商品本身不动）")) {
           return;
-        }
-        var b = $("liveCfg");
-        if (b) {
-          b.hidden = true;
         }
         // ⚠️ 不能写成 `state.plan = []`：组的存在靠的就是 plan 里的行（slot_no:0 占位），
         //    清成空数组等于**连组一起删**，跟他要的「清除格子」不是一回事。
@@ -1050,37 +1093,50 @@
     var copyCodes = $("liveCopyCodes");
     if (copyCodes) {
       copyCodes.onclick = function () {
-        closeSheet();
+        closeMenu();
         copyAllCodes();
       };
     }
-    // ---- 配置（编号怎么标）----
+    // ---- 右上角 ⚙：开/关下拉菜单（点单视图的 ⚙ 由 liveorder.js 接管）----
     var cfgBtn = $("liveCfgBtn");
     if (cfgBtn) {
       cfgBtn.onclick = function () {
         paintLabelSeg();
-        var b = $("liveCfg");
-        if (b) {
-          b.hidden = false;
+        var m = $("liveMenu");
+        if (m) {
+          m.hidden = !m.hidden;
+          // ⚙ 状态反馈：菜单开着变绿、关着灰（2026-12-03 老板要的，跟点单视图同口径）
+          cfgBtn.classList.toggle("cfg-on", !m.hidden);
         }
       };
     }
-    var cfg = $("liveCfg");
-    if (cfg) {
-      cfg.onclick = function (e) {
-        if (e.target === cfg) {
-          cfg.hidden = true;
+    // 点菜单外面就收起（absolute 下拉，没有灰蒙层）
+    document.addEventListener("click", function (e) {
+      var m = $("liveMenu");
+      if (!m || m.hidden) {
+        return;
+      }
+      var t = e.target;
+      if (t && t.closest && (t.closest("#liveMenu") || t.closest("#liveCfgBtn"))) {
+        return;
+      }
+      m.hidden = true;
+      // 点外面收起时 ⚙ 也恢复灰
+      var btn = $("liveCfgBtn");
+      if (btn) {
+        btn.classList.remove("cfg-on");
+      }
+    });
+    // ---- 排品表上方「编号怎么标」折叠区 ----
+    var labelToggle = $("liveLabelToggle");
+    if (labelToggle) {
+      labelToggle.onclick = function () {
+        var body = $("liveLabelBody");
+        if (!body) {
+          return;
         }
-      };
-    }
-    // 「好了」按钮撤了（2026-11-17 晚老板：设置即点即生效，没有东西要确认）——
-    // 点弹层外面灰蒙层就关（点在 .lv-sheet 里面的不关）。
-    var cfgBg = $("liveCfg");
-    if (cfgBg) {
-      cfgBg.onclick = function (e) {
-        if (e.target === cfgBg) {
-          cfgBg.hidden = true;
-        }
+        body.hidden = !body.hidden;
+        labelToggle.setAttribute("aria-expanded", body.hidden ? "false" : "true");
       };
     }
     var labelSeg = $("liveLabelSeg");

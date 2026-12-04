@@ -1,8 +1,10 @@
 // 图片水印小工具前端逻辑
 // 由 main.html 通过 <script> 注入，注册到 window.toolClients["watermarkTool"]
 // 协议（与 index.ts 对应）：
-//   发：wmInit / wmSaveParams / wmPickFolder / wmPickFiles / wmPreview{source,params,seq} / wmRun{source,params,outFmt}
-//   收：wmPrefs / wmPickedFolder / wmPickedFiles / wmPreviewDone{seq,b64,name,total} / wmPreviewError / wmDone
+//   发：wmInit / wmSaveParams / wmSaveCodes / wmSaveMode / wmPickFolder / wmPickFiles /
+//       wmPreview{source,params,seq,index} / wmRun{source,params,outFmt,outDir,codes,zip} / wmOpenOutDir
+//   收：wmPrefs / wmPickedFolder / wmPickedFiles / wmImageList{items} / wmPreviewDone{seq,b64,name,total} /
+//       wmPreviewError / wmDone{ok,fail,zip?,zipPath?} / wmRunCancelled / wmOutDirPicked
 (function () {
   const vscode = window.__vscode || (window.acquireVsCodeApi ? window.acquireVsCodeApi() : null);
 
@@ -19,6 +21,13 @@
     outDir: "", // 最近一次生成的输出子夹（「打开输出目录」用）
     idx: 0, // 当前预览第几张（多张时可左右翻）
     total: 0,
+    // 「水印+编号」模式（2026-12-04）
+    mode: "plain", // plain=仅水印 / codes=水印+编号
+    images: [], // [{name,url}] 图片清单（后端 wmImageList 发来）
+    codes: {}, // {文件名: 编号} 按文件名存，翻页/关面板不丢
+    gridPage: 0, // 九宫格当前页
+    gridSize: 12, // 每页 12 张（4 列小格，老板 2026-12-04：九宫格太大改小）
+    saveCodesTimer: null,
   };
 
   function post(msg) {
@@ -94,6 +103,119 @@
     if (el) {
       el.textContent = text || "";
     }
+  }
+
+  // ===== 水印参数折叠条（设置好基本不再动）=====
+
+  /** 展开或收起参数区；按钮文字跟状态走 */
+  function applyParamsOpen(open) {
+    const body = $("wmParamsBody");
+    const t = $("wmParamsToggle");
+    if (body) body.hidden = !open;
+    if (t) {
+      t.textContent = open ? "水印参数（设置好基本不用再动）▴" : "水印参数（点开调整）▾";
+      t.setAttribute("aria-expanded", String(open));
+    }
+  }
+
+  // ===== 「水印+编号」模式：九宫格填编号 =====
+
+  /** 切模式：plain=仅水印（显示大预览），codes=水印+编号（隐藏预览，显示九宫格）。
+   *  预览只在仅水印模式显示（老板 2026-12-04：点了水印+编号就不要展示预览区）；
+   *  生成按钮两种模式共用一个（VS Code 端都只落盘、不打包）。 */
+  function setMode(mode) {
+    state.mode = mode === "codes" ? "codes" : "plain";
+    const plain = $("wmModePlain");
+    const codes = $("wmModeCodes");
+    if (plain) plain.classList.toggle("on", state.mode === "plain");
+    if (codes) codes.classList.toggle("on", state.mode === "codes");
+    const panePlain = $("wmPanePlain");
+    const paneCodes = $("wmPaneCodes");
+    if (panePlain) panePlain.hidden = state.mode !== "plain";
+    if (paneCodes) paneCodes.hidden = state.mode !== "codes";
+    if (state.mode === "codes") {
+      renderGrid();
+    }
+    post({ type: "wmSaveMode", mode: state.mode });
+  }
+
+  /** 渲染九宫格当前页：每张缩略图 + 文件名 + 编号输入框 + 实时角标 */
+  function renderGrid() {
+    const grid = $("wmGrid");
+    if (!grid) return;
+    grid.textContent = "";
+    const total = state.images.length;
+    const pages = Math.max(1, Math.ceil(total / state.gridSize));
+    if (state.gridPage >= pages) state.gridPage = pages - 1;
+    const start = state.gridPage * state.gridSize;
+    const slice = state.images.slice(start, start + state.gridSize);
+
+    slice.forEach((item) => {
+      const code = String(state.codes[item.name] || "");
+      const cell = document.createElement("div");
+      cell.className = "wm-cell";
+
+      const thumb = document.createElement("div");
+      thumb.className = "wm-cell-thumb";
+      if (item.thumb) {
+        const img = document.createElement("img");
+        img.src = item.thumb;
+        img.alt = item.name;
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = item.name;
+      }
+      const badge = document.createElement("span");
+      badge.className = "wm-cell-badge";
+      badge.textContent = code;
+      badge.hidden = !code;
+      thumb.appendChild(badge);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = code;
+      input.placeholder = "编号";
+      input.setAttribute("data-code-name", item.name);
+      input.addEventListener("input", () => {
+        const v = input.value.trim();
+        if (v) {
+          state.codes[item.name] = v;
+          badge.textContent = v;
+          badge.hidden = false;
+        } else {
+          delete state.codes[item.name];
+          badge.hidden = true;
+        }
+        updateGridCount();
+        scheduleSaveCodes();
+      });
+
+      cell.appendChild(thumb);
+      cell.appendChild(input);
+      grid.appendChild(cell);
+    });
+
+    const pageEl = $("wmGridPage");
+    if (pageEl) pageEl.textContent = `第 ${state.gridPage + 1} / ${pages} 页`;
+    const prev = $("wmGridPrev");
+    const next = $("wmGridNext");
+    if (prev) prev.disabled = state.gridPage <= 0;
+    if (next) next.disabled = state.gridPage >= pages - 1;
+    updateGridCount();
+  }
+
+  /** 刷新「已填 N 张」计数（按整个清单算，不是当前页） */
+  function updateGridCount() {
+    const n = state.images.filter((it) => state.codes[it.name]).length;
+    const el = $("wmGridFilled");
+    if (el) el.textContent = String(n);
+  }
+
+  function scheduleSaveCodes() {
+    if (state.saveCodesTimer) clearTimeout(state.saveCodesTimer);
+    state.saveCodesTimer = setTimeout(() => {
+      post({ type: "wmSaveCodes", codes: state.codes });
+    }, 400);
   }
 
   function refreshNav() {
@@ -180,10 +302,38 @@
     state.outDir = "";
     state.idx = 0;
     state.total = 0;
+    state.images = [];
+    state.gridPage = 0;
+    state.saveCodesTimer = null;
     if ($("wmOpenOutBtn")) $("wmOpenOutBtn").disabled = true;
 
     // 恢复上次的参数（后端存本机 prefs）
     post({ type: "wmInit" });
+
+    // 两种模式切换
+    if ($("wmModePlain")) $("wmModePlain").onclick = () => setMode("plain");
+    if ($("wmModeCodes")) $("wmModeCodes").onclick = () => setMode("codes");
+    // 水印参数折叠：状态存本机（设置好基本不再动）
+    if ($("wmParamsToggle")) {
+      $("wmParamsToggle").onclick = () => {
+        const willOpen = !!($("wmParamsBody") && $("wmParamsBody").hidden);
+        applyParamsOpen(willOpen);
+        post({ type: "wmSaveMode", mode: state.mode, paramsOpen: willOpen });
+      };
+    }
+    if ($("wmGridPrev")) $("wmGridPrev").onclick = () => {
+      if (state.gridPage > 0) {
+        state.gridPage -= 1;
+        renderGrid();
+      }
+    };
+    if ($("wmGridNext")) $("wmGridNext").onclick = () => {
+      const pages = Math.max(1, Math.ceil(state.images.length / state.gridSize));
+      if (state.gridPage < pages - 1) {
+        state.gridPage += 1;
+        renderGrid();
+      }
+    };
 
     if ($("wmPickFolderBtn")) {
       $("wmPickFolderBtn").onclick = () => post({ type: "wmPickFolder" });
@@ -240,6 +390,8 @@
           params: readParams(),
           outFmt: ($("wm_outFmt") && $("wm_outFmt").value) || "follow",
           outDir: ($("wm_outDir") && $("wm_outDir").value.trim()) || "",
+          // 只有「水印+编号」模式才带编号；仅水印模式必须传空，否则会误叠角标
+          codes: state.mode === "codes" ? state.codes : {},
         });
       };
     }
@@ -279,6 +431,18 @@
         if (msg.outDir && $("wm_outDir")) {
           $("wm_outDir").value = String(msg.outDir);
         }
+        if (msg.codes && typeof msg.codes === "object") {
+          state.codes = msg.codes;
+        }
+        applyParamsOpen(msg.paramsOpen !== false);
+        setMode(msg.mode === "codes" ? "codes" : "plain");
+        break;
+      }
+      case "wmImageList": {
+        state.images = (msg.items || []).map((it) => ({ name: String(it.name || ""), thumb: String(it.thumb || "") }));
+        state.gridPage = 0;
+        if (state.mode === "codes") renderGrid();
+        else updateGridCount();
         break;
       }
       case "wmPickedOutFolder": {
@@ -296,6 +460,7 @@
         state.files = [];
         state.idx = 0;
         state.total = 0;
+        state.gridPage = 0;
         if ($("wm_src")) $("wm_src").value = state.folder;
         requestPreview();
         break;
@@ -305,6 +470,7 @@
         state.folder = "";
         state.idx = 0;
         state.total = 0;
+        state.gridPage = 0;
         if ($("wm_src")) $("wm_src").value = state.files.join(" ; ");
         requestPreview();
         break;

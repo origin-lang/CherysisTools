@@ -382,6 +382,87 @@
   width: 100%;
   min-height: var(--tap);
 }
+
+/* ---------- 六、排品表：右上角设置菜单 + 上方折叠的编号标注 ----------
+   2026-12-03 老板：不要底部弹层，设置从 ⚙ 下方弹出；编号怎么标挪到排品表最上面、可折叠。 */
+.lv-menu {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: var(--pad);
+  z-index: 8;
+  width: 190px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+/* 自带 display 的元素加 [hidden] 必须显式 display:none */
+.lv-menu[hidden] {
+  display: none;
+}
+.lv-menu .lv-opt {
+  /* ⚠️⚠️ 菜单嵌在 #loSeg(.lo-seg) 里，会被祖先 `.lo-seg button{font-weight:600;font-size:15px;
+     height:40px;flex:1}` 命中 —— 那就是真机上字发粗、跟商品＋子菜单不像的根因。
+     这里逐项显式覆盖，回归样本 .nk-mi 的口径（常规体、14px、自然高、透明底无框）。 */
+  font-weight: 400;
+  font-size: 14px;
+  flex: none;
+  height: auto;
+  min-height: 44px;
+  margin-bottom: 0;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+/* 清空是危险项，红色不能被上面的字色吃掉（选择器更具体，压住同特异性的 .lv-menu .lv-opt） */
+.lv-menu .lv-opt.lv-danger {
+  color: var(--danger);
+}
+/* 2026-12-03：点单排款的设置弹层 #loCfg 也照商品「＋」子菜单口径——
+   透明底、无边框、常规体、近黑字、14px（原来用基础 .lv-opt 是灰底带框 15px）。
+   ⚠️ 不用 .lv-menu 那个前缀（这里不在菜单里），单独按 #loCfg 作用域覆盖。 */
+#loCfg .lv-opt {
+  font-weight: 400;
+  font-size: 14px;
+  min-height: 44px;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+#loCfg .lv-opt.lv-danger {
+  color: var(--danger);
+}
+.lv-menu .lv-opt + .lv-opt {
+  margin-top: 4px;
+}
+.lv-labelbox {
+  margin-bottom: 10px;
+}
+.lv-labeltoggle {
+  width: 100%;
+  min-height: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--fg);
+  /* 2026-12-03：保留灰底+边框，让人一眼看出这是个可点的按钮（老板原话） */
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+}
+.lv-labeltoggle .lv-caret {
+  display: inline-block;
+  float: right;
+  transition: transform 0.15s;
+}
+.lv-labeltoggle[aria-expanded="true"] .lv-caret {
+  transform: rotate(180deg);
+}
+.lv-labelbody {
+  padding: 8px 2px 0;
+}
 #liveGenCancel {
   width: 100%;
   min-height: var(--tap);

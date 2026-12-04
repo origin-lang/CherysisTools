@@ -94,10 +94,22 @@
     var plan = v === "plan";
     var groups = $("liveGroups");
     var sub = document.querySelector("#screen-live .lv-sub");
+    // 2026-12-03：编号怎么标只在排品表出现，点单排款藏掉
+    var labelBox = $("liveLabelBox");
     // 2026-11-25 晚：底栏撤了，排品视图那颗「加一组」变成右下角悬浮圆钮（.lv-fab），
     // 切到点单视图也得一起藏（不然它浮在点单列表上，点一下就凭空多一组）
     var addbar = document.querySelector("#screen-live .lv-fab");
     var orderView = $("loView");
+    // ⚙ 状态色按视图区分：点单视图菜单关着=灰、开着=绿（2026-12-03 老板要的状态反馈）。
+    // 切视图先清掉「开」态，免得从点单切回排品时 ⚙ 还留着绿。
+    var loSeg = $("loSeg");
+    if (loSeg) {
+      loSeg.classList.toggle("view-order", !plan);
+    }
+    var cfgBtn0 = $("liveCfgBtn");
+    if (cfgBtn0) {
+      cfgBtn0.classList.remove("cfg-on");
+    }
     // ⚙ 现在两个视图都常驻（老板 2026-11-17 晚定的）：
     //   排品表那边 = live.js 装的「生成设置」弹层；点单这边 = 清空所有点单（见 bind 里的分发）。
     //   之前点单视图把它藏起来的做法撤了（老板：点单也要有个设置按钮，别把清空放列表尾巴）。
@@ -106,6 +118,9 @@
     }
     if (sub) {
       sub.hidden = !plan;
+    }
+    if (labelBox) {
+      labelBox.hidden = !plan;
     }
     if (addbar) {
       addbar.hidden = !plan;
@@ -558,20 +573,35 @@
     inp.focus(); // 键盘不收，接着打
   }
 
-  // ---------- 设置子页面（⚙ 点单视图开的那个；2026-11-17 老板：要像排品表那样弹子页面，
-  //             清空由他自己点，以后还可能加功能）----------
+  // ---------- 设置菜单（⚙ 点单视图开的那个；2026-12-03 老板：也改成右上角下拉，
+  //             跟排品表 #liveMenu 同款；清空由他自己点，以后还可能加功能）----------
   function openCfg() {
     var b = $("loCfg");
     if (b) {
+      // 两个菜单互斥：开点单菜单时把排品表的收掉（同一个 ⚙，别同时冒两个）
+      var planMenu = $("liveMenu");
+      if (planMenu) {
+        planMenu.hidden = true;
+      }
       b.hidden = false;
+    }
+    // ⚙ 点开后变绿（状态反馈）
+    var cfgBtn = $("liveCfgBtn");
+    if (cfgBtn) {
+      cfgBtn.classList.add("cfg-on");
     }
   }
 
-  /** 关弹层：「好了」按钮撤了（老板：好奇怪），点弹层外面灰蒙层就关 */
+  /** 关菜单：没有灰蒙层了，点菜单外面（或 ⚙）就收 */
   function closeCfg() {
     var b = $("loCfg");
     if (b) {
       b.hidden = true;
+    }
+    // ⚙ 恢复灰色
+    var cfgBtn = $("liveCfgBtn");
+    if (cfgBtn) {
+      cfgBtn.classList.remove("cfg-on");
     }
   }
 
@@ -679,15 +709,21 @@
     }
 
     // ---- 顶栏 ⚙ 按视图分发（2026-11-17 老板定的）----
-    // live.js 在自己 bind 时给 ⚙ 装了「生成设置」弹层（脚本排在前面，先绑）。
+    // live.js 在自己 bind 时给 ⚙ 装了右上角菜单开/关（脚本排在前面，先绑）。
     // 这里把那个处理器存下来，换成：点单视图 = 开设置子页面（里面他自己点清空）；
-    // 排品表 = 照旧弹原来的设置。
+    // 排品表 = 照旧开右上角菜单。
     var cfgBtn = $("liveCfgBtn");
     if (cfgBtn) {
-      var planCfg = cfgBtn.onclick; // live.js 装的原处理器（排品表的「编号怎么标」弹层）
+      var planCfg = cfgBtn.onclick; // live.js 装的原处理器（排品表的右上角菜单开/关）
       cfgBtn.onclick = function () {
         if (state.view === "order") {
-          openCfg();
+          // 点单视图：⚙ 是 toggle —— 关着就开、开着就再点关（2026-12-03 老板要的状态反馈）
+          var menu = $("loCfg");
+          if (menu && !menu.hidden) {
+            closeCfg();
+          } else {
+            openCfg();
+          }
           return;
         }
         if (planCfg) {
@@ -696,9 +732,9 @@
       };
     }
 
-    // 设置子页面：清空 = 点一下弹**一次确认框**（跟排品表「清空所有格子」同款，
+    // 设置菜单：清空 = 点一下弹**一次确认框**（跟排品表「清空所有格子」同款，
     // 老板 11-17 晚：「都已经点到这边按钮，还叫我点两下，没有必要」）；
-    // 关闭 = 点弹层外面灰蒙层。
+    // 关闭 = 点菜单外面（2026-12-03 改右上角下拉后没有灰蒙层了）。
     var cfgClear = $("loCfgClear");
     if (cfgClear) {
       cfgClear.onclick = function () {
@@ -714,14 +750,18 @@
         });
       };
     }
-    var cfgBg = $("loCfg");
-    if (cfgBg) {
-      cfgBg.onclick = function (e) {
-        if (e.target === cfgBg) {
-          closeCfg();
-        }
-      };
-    }
+    // 点菜单外面收起（absolute 下拉、没有灰蒙层；跟 live.js 的 #liveMenu 同款口径）
+    document.addEventListener("click", function (e) {
+      var m = $("loCfg");
+      if (!m || m.hidden) {
+        return;
+      }
+      var t = e.target;
+      if (t && t.closest && (t.closest("#loCfg") || t.closest("#liveCfgBtn"))) {
+        return;
+      }
+      m.hidden = true;
+    });
 
     // 进价/售价两个独立开关（2026-11-22 老板：「不想做一个开关」）：点一下切，
     // 指示胶囊跟着翻，已有卡片就地补/摘价格行（两行合在一个 .lo-prices 里，谁开着显示谁）

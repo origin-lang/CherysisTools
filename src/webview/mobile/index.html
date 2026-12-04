@@ -603,6 +603,21 @@
           <button id="loSegPlan" class="on" type="button">排品表</button>
           <button id="loSegOrder" type="button">点单排款</button>
           <button id="liveCfgBtn" class="lv-icon" type="button" title="设置" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.74v.23a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.23a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <!-- 排品表设置菜单（2026-12-03 老板：不要底部弹层，改成右上角下拉）——
+               只放按钮、不写长说明；「编号怎么标」已挪到排品表上方折叠区。 -->
+          <div id="liveMenu" class="lv-menu" hidden>
+            <button id="liveCopyCodes" class="lv-opt" type="button">复制全部编号</button>
+            <button id="liveGenLong" class="lv-opt" type="button"><span id="liveGenLongT">生成长图</span></button>
+            <button id="liveGenAll" class="lv-opt" type="button"><span id="liveGenAllT">生成全部九宫格</span></button>
+            <button id="liveCfgClear" class="lv-opt lv-danger" type="button">清空所有格子</button>
+          </div>
+          <!-- 点单排款设置菜单（2026-12-03 老板：也改成右上角下拉，跟排品表同款）——
+               原来是底部弹层 .lv-sheetbg，现挪进页签行做下拉；同一个 ⚙ 按视图分发开哪个。 -->
+          <div id="loCfg" class="lv-menu" hidden>
+            <button id="loCfgCost" class="lv-opt lo-opt-toggle" type="button">显示进价<span id="loCfgCostState" class="lo-opt-state">关</span></button>
+            <button id="loCfgSale" class="lv-opt lo-opt-toggle" type="button">显示售价<span id="loCfgSaleState" class="lo-opt-state">关</span></button>
+            <button id="loCfgClear" class="lv-opt lv-danger" type="button">清空所有点单</button>
+          </div>
         </div>
         <!-- 排品「最近更新日期」常驻显示（2026-11-19 改：今天也显示）——
              今天 → 「今天排的单」（灰调），非今天 → 「这是 M月D日 排的单」（琥珀提醒）。
@@ -616,6 +631,22 @@
         <!-- ⚠️ 2026-10-17 晚：这里原来有一排「星标备选」（电脑版画册点过 ⭐ 的商品，点一下填到下一个空格）。
              老板说「手机浏览器那边 画册星标选品那个不需要显示」→ 整块撤了，连着 live.js 里的 fillNext()。
              手机屏就这么宽，排品时它只占掉一行；电脑端的 ⭐ 和星标总览出图都没动。 -->
+        <!-- 编号怎么标（2026-12-03 老板：从设置菜单挪到排品表最上面、可折叠）——
+             默认收起，只露一行当前档位；展开就是那四颗按钮，跟原来同一份 state。 -->
+        <div id="liveLabelBox" class="lv-labelbox">
+          <button id="liveLabelToggle" class="lv-labeltoggle" type="button" aria-expanded="false">
+            编号怎么标 · <span id="liveLabelCur">1号</span><span class="lv-caret">▾</span>
+          </button>
+          <div id="liveLabelBody" class="lv-labelbody" hidden>
+            <div class="lv-seg" id="liveLabelSeg">
+              <button type="button" data-mode="num">1号</button>
+              <button type="button" data-mode="code">A001</button>
+              <button type="button" data-mode="both">1号 A001</button>
+              <button type="button" data-mode="none">不标</button>
+            </div>
+            <p id="liveCfgHint" class="lv-cfg-hint"></p>
+          </div>
+        </div>
         <div id="liveGroups" class="lv-groups"></div>
         <!-- 点单排款视图（2026-11-16，默认收起）：直播下半段观众点单。
              输编号 → 加入列表（**先填先排**）；重复 = 提示「已在点单里」不加入，
@@ -657,56 +688,8 @@
       <button id="liveAddGroup" class="lv-fab" type="button" title="加一组" aria-label="加一组">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       </button>
-      <!-- 设置：编号怎么标 + 清空格子。
-           ⚠️ 清空放在这里而不是底栏：底栏是"干活"的地方，清空是破坏性操作，两者不能挨着。
-           口径跟电脑端 clearLivePlan 一致：**组留着**、9 格全清（不是删组）。 -->
-      <div id="liveCfg" class="lv-sheetbg" hidden>
-        <div class="lv-sheet">
-          <p class="lv-sheet-title">设置</p>
-          <p class="lv-cfg-label">编号怎么标</p>
-          <div class="lv-seg" id="liveLabelSeg">
-            <button type="button" data-mode="num">1号</button>
-            <button type="button" data-mode="code">A001</button>
-            <button type="button" data-mode="both">1号 A001</button>
-            <button type="button" data-mode="none">不标</button>
-          </div>
-          <p id="liveCfgHint" class="lv-cfg-hint"></p>
-          <!-- 生成长图（2026-11-25 晚从底栏搬进来）：生成整张九宫格长图，会排队跑一会儿。
-               ⚠️ 主标题要单独一个 #liveGenLongT：live.js 的 setGenBusy 生成中会把字换成「生成中…」，
-                  直接改整个按钮的 textContent 会把下面那行说明冲掉。 -->
-          <!-- 复制全部编号（2026-12-02）：口径跟电脑端「复制清单 ▾ → 全部编号」一致 ——
-               按分组/格子顺序、英文逗号分隔、库里没有的编号不复制、同款重复保留。 -->
-          <button id="liveCopyCodes" class="lv-opt" type="button">
-            <span>复制全部编号</span><em>按分组、格子顺序，英文逗号分隔</em>
-          </button>
-          <button id="liveGenLong" class="lv-opt" type="button">
-            <span id="liveGenLongT">生成长图</span><em>整张九宫格长图 · 点了开始排队生成</em>
-          </button>
-          <button id="liveCfgClear" class="lv-opt lv-danger" type="button">清空所有格子<em>组留着，9 格全空；商品本身不动</em></button>
-          <!-- 「好了」撤了（2026-11-17 晚老板：「不就是确认和取消吗，好奇怪」）——
-               设置即点即生效、没有东西要确认，点弹层外面灰蒙层就关（live.js 接的）。 -->
-        </div>
-      </div>
-      <!-- 点单排款的设置子页面（2026-11-17 晚，老板：要像排品表那样弹个子页面，
-           清空由他自己点，以后还可能加功能）。⚠️ **必须是屏幕的直接子级**——
-           弹层嵌在 hidden 容器里 fixed 也不渲染（#liveArtView 栽过）。 -->
-      <div id="loCfg" class="lv-sheetbg" hidden>
-        <div class="lv-sheet">
-          <p class="lv-sheet-title">设置</p>
-          <!-- 进价/售价显示开关（2026-11-22 老板：做成**两个**，随意单独切换）：
-               开了点单卡片多一行价格，各存各的 localStorage。liveorder.js 接的。 -->
-          <button id="loCfgCost" class="lv-opt lo-opt-toggle" type="button">
-            显示进价<em>点单卡片上多一段「进 ¥…」；再点一次关掉</em>
-            <span id="loCfgCostState" class="lo-opt-state">关</span>
-          </button>
-          <button id="loCfgSale" class="lv-opt lo-opt-toggle" type="button">
-            显示售价<em>点单卡片上多一段「售 ¥…」；再点一次关掉</em>
-            <span id="loCfgSaleState" class="lo-opt-state">关</span>
-          </button>
-          <button id="loCfgClear" class="lv-opt lv-danger" type="button">清空所有点单<em>单子全清空；排品表、商品本身不动</em></button>
-          <!-- 「好了」同上撤了：点弹层外面灰蒙层就关（liveorder.js 接的）。 -->
-        </div>
-      </div>
+      <!-- 排品表的设置已改成右上角下拉菜单（#liveMenu，2026-12-03 老板拍板）；
+           点单排款仍用下面这份底部设置子页面，两个视图各管各的。 -->
       <!-- 大图弹层：**必须是屏幕的直接子级**。
            ⚠️⚠️ 2026-10-18 血教训：原来它嵌在「已生成」面板（#liveArts）里面，而手机上生成时
            那个面板是 hidden 的 —— 父层 display:none 时，里面的 fixed 子元素**照样不渲染**，
@@ -1451,8 +1434,9 @@
           </details>
 
           <div class="wm-block">
+            <!-- ⚠️ 这里没有静态 <input type=file>：每次点按钮由 wmtool.js 现场造一个再扔
+                 （复用同一个 input，手机相册选择器会记住上次勾的那几张 → 像"勾不动"，2026-12-04） -->
             <button type="button" class="wm-go" id="wmPick">选择图片（可多选）</button>
-            <input id="wmFile" type="file" accept="image/*" multiple />
             <p class="wm-hint" id="wmHint">选一张或一次选多张，逐张打水印、保持原图尺寸。结果图长按就能存进相册。</p>
           </div>
           <div id="wmSel" class="wm-sel" hidden></div>
@@ -1464,6 +1448,8 @@
               <span class="wm-res-acts">
                 <button type="button" id="wmDelCur" class="wm-delcur">删除这张</button>
                 <button type="button" id="wmClear" class="wm-clear">清空</button>
+                <!-- 打包（2026-12-03 老板最终选 A 档）：跟删除/清空同排，不压画面也不碰翻页钮 -->
+                <button type="button" id="wmZip" class="wm-zip" title="把当前结果图打包成 ZIP，下载到电脑解压" hidden>打包ZIP</button>
               </span>
             </div>
             <div class="wm-stage">

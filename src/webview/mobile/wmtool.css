@@ -143,9 +143,6 @@ details[open].wm-set > summary::before {
 .wm-go:disabled {
   opacity: 0.5;
 }
-#wmFile {
-  display: none;
-}
 .wm-hint {
   margin: 8px 2px 0;
   font-size: 12.5px;
@@ -177,18 +174,46 @@ details[open].wm-set > summary::before {
 .wm-sel-h {
   flex: 1 0 100%;
 }
+/* 每张待处理图 = 上「图 + ✕」+ 下「编号输入框」（2026-12-04 手机版加编号）
+   ⚠️ 不要再给 .wm-sel-item 固定高度，否则编号框被压没 */
 .wm-sel-item {
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* ✕ 的定位父级必须是 .wm-sel-photo（挂 .wm-sel-item 上会盖住下面的输入框） */
+.wm-sel-photo {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 100%;
+  height: 88px;
   border-radius: 10px;
   overflow: hidden;
   background: var(--soft);
 }
-.wm-sel-item img {
+.wm-sel-photo img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
+}
+/* 编号框：留空 = 该图只加水印不标；字号 ≥16px（iOS 硬要求） */
+.wm-sel-code {
+  width: 100%;
+  height: 36px;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 16px;
+  text-align: center;
+  color: var(--fg);
+  background: var(--card);
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.wm-sel-code:focus {
+  border-color: var(--brand);
+  outline: none;
 }
 .wm-sel-x {
   position: absolute;
@@ -281,6 +306,23 @@ details[open].wm-set > summary::before {
 }
 .wm-nav:disabled {
   opacity: 0.3;
+}
+/* 打包（A 档，2026-12-03 老板怕误触改回顶栏）：跟删除/清空同排的小文字按钮，
+   绿色区分、不占结果区高度，也不压大图（大图上只剩左右翻页圆钮）。 */
+.wm-zip {
+  min-height: 0;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.wm-zip[hidden] {
+  display: none;
+}
+.wm-zip:disabled {
+  opacity: 0.55;
 }
 .wm-res-name {
   padding: 8px 10px;

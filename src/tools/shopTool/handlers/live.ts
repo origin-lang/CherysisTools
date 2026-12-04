@@ -6,6 +6,8 @@ import { LivePlanRow, Product } from "../db.js";
 import { canonicalCode, sanitizePrefix } from "../pricing.js";
 import { firstImageFile, previewThumbPath } from "../images.js";
 import { renderLiveGrid, renderLiveGridBuffer, renderLiveHtml, renderLiveLongBuffer, renderLiveLongImage, renderStarOverviewBuffer, renderStarOverviewGrid, localStamp, StarLabelOptions, LiveHtmlGroup } from "../liveGrid.js";
+import { putDownload } from "../../../server/dlStore.js";
+import { buildStoreZip } from "./zipStore.js";
 
 // 同一时刻只准一个九宫格生成任务在跑。
 // 必须挂在模块上而不是 liveHandlers 闭包里：index.ts 每条消息都重新调一次
@@ -573,6 +575,9 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
         //   （跟进货单导出 xlsx 同一个套路，见 handlers/purchase.ts 的 purchaseXlsxExport）。
         //   `inline` 为真时下面整块目录逻辑全跳过：既不弹确认，也不读 live_out_dir。
         const inline = msg.inline === true;
+        // 2026-12-03 老板：网页版要「生成全部九宫格」打包 zip 给电脑 —— 只在 inline 模式生效，
+        // 不写电脑目录、也不逐张弹图（原来 inline 的逐张弹路一个字不动）。
+        const zip = inline && msg.zip === true;
         let outDir = "";
         if (!inline) {
         const saved = String(h.getSetting("live_out_dir") || "").trim();
@@ -692,6 +697,37 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
           return;
         }
         if (inline) {
+          if (zip) {
+            // 内存里合一个 zip，存进下载暂存只回一次性 key（跟水印包同一条链路）。
+            const bytes = shots.reduce((n, s) => n + s.buf.length, 0);
+            if (bytes > 80 * 1024 * 1024) {
+              gridStatus("error", {
+                text: `九宫格共 ${Math.round(bytes / 1048576)}MB，太大了 —— 少排几组分两次生成`,
+              });
+              return;
+            }
+            try {
+              const zbuf = buildStoreZip(shots.map((s) => ({ name: s.file, data: s.buf })));
+              const name = `直播九宫格_${shots.length}张.zip`;
+              const key = putDownload(zbuf, name);
+              post(
+                {
+                  type: "liveGridZip",
+                  url: "/api/dl?key=" + key,
+                  name,
+                  count: shots.length,
+                  skipped: noPicGroups,
+                },
+                { toRequester: true },
+              );
+              log(`🗜直播九宫格已打包 ${shots.length} 张（下载链接已发，电脑目录没写文件）`);
+              gridStatus("done", { count: shots.length, inline: true, zip: true, skipped: noPicGroups });
+            } catch (err: any) {
+              log(`❌直播九宫格打包失败：${err.message}`);
+              gridStatus("error", { text: "打包失败，稍后再试" });
+            }
+            return;
+          }
           // 只发给点按钮的那一端（toRequester）：别人没点，不该白收这几百 KB
           for (const it of shots) {
             post(
@@ -724,6 +760,18 @@ export function liveHandlers(h: HandlerCtx): Record<string, Handler> {
         }).finally(() => {
           gridJobActive = false;
         }),
+      );
+    },
+
+    /**
+     * 网页版「生成全部九宫格」（2026-12-03 老板要的）：同一套渲染、同一份忙碌锁
+     * （gridJobActive 是模块级的，两个入口共用一个任务），只是把结果合成 zip 回一条下载链接。
+     * 强制 inline：不写电脑目录、不弹确认框、不逐张推图（那是「生成这组」的老行为）。
+     */
+    generateLiveGridZip(msg, hh) {
+      return liveHandlers(hh).generateLiveGrid(
+        { ...msg, inline: true, zip: true, skipConfirm: true, groups: undefined },
+        hh,
       );
     },
 

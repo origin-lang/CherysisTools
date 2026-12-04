@@ -60,10 +60,15 @@
   padding: 0;
   font-size: 19px;
   line-height: 1;
-  color: var(--brand);
+  /* 2026-12-03 老板：⚙ 状态反馈——关着灰、点开变绿、再点关掉恢复灰。两个视图同款。 */
+  color: var(--muted);
   background: transparent;
   border: 0;
   border-radius: 8px;
+  transition: color 0.15s;
+}
+.lo-seg #liveCfgBtn.cfg-on {
+  color: var(--brand);
 }
 /* ⚙ 2026-11-17 晚从字符换成**线条 SVG**（老板：设置按钮也不能手绘/emoji，要有线条感）——
    跟底部 tab 的「设置」格同一个图标，stroke=currentColor 跟着品牌绿走。 */
@@ -270,6 +275,10 @@
   display: none;
 }
 #screen-live .lv-sub[hidden] {
+  display: none;
+}
+/* 编号怎么标：只在排品表出现，点单排款时 setView 加 hidden（2026-12-03） */
+#screen-live .lv-labelbox[hidden] {
   display: none;
 }
 

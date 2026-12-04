@@ -201,6 +201,138 @@
         padding: 1px 2px;
         cursor: pointer;
       }
+      /* 两种模式切换（2026-12-04）：①仅水印 ②水印+编号 */
+      .wm-mode-seg {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .wm-mode-seg button {
+        flex: 1;
+        padding: 6px 4px;
+      }
+      .wm-mode-seg button.on {
+        background: var(--vscode-button-background);
+        color: var(--vscode-button-foreground);
+        border-color: var(--vscode-button-background);
+      }
+      /* 水印参数折叠条 */
+      .wm-fold-toggle {
+        width: 100%;
+        text-align: left;
+        padding: 5px 10px;
+        margin-bottom: 10px;
+        font-size: 12px;
+      }
+      .wm-params[hidden] {
+        display: none;
+      }
+      /* 自带 display 的元素 + [hidden] 必须显式 display:none（项目血教训） */
+      .wm-mode-pane[hidden] {
+        display: none;
+      }
+      /* button 有自己的 display，[hidden] 必须显式兜底（项目血教训） */
+      .wm-run[hidden] {
+        display: none;
+      }
+      /* 九宫格编号填写区 */
+      .wm-grid-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 12px;
+      }
+      .wm-grid-bar .wm-grid-nav button {
+        padding: 2px 9px;
+      }
+      .wm-grid-bar .wm-grid-nav button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .wm-grid {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+        border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+        border-radius: 6px;
+        padding: 8px;
+        background: var(--vscode-editor-background);
+      }
+      .wm-cell {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .wm-cell-thumb {
+        position: relative;
+        width: 100%;
+        /* 4:3 矮一点：图不占那么高，把纵向空间让给编号输入框（2026-12-04 老板：编号框太挤） */
+        aspect-ratio: 4 / 3;
+        background: rgba(128, 128, 128, 0.08);
+        border-radius: 8px;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        color: var(--vscode-descriptionForeground, #999);
+      }
+      .wm-cell-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .wm-cell-thumb .wm-cell-badge {
+        position: absolute;
+        left: 50%;
+        bottom: 2px;
+        transform: translateX(-50%);
+        max-width: 94%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        background: rgba(0, 0, 0, 0.6);
+        color: #fff;
+        font-size: 10px;
+        padding: 0 4px;
+        border-radius: 3px;
+        line-height: 1.5;
+      }
+      .wm-cell-thumb .wm-cell-badge[hidden] {
+        display: none;
+      }
+      .wm-cell input {
+        width: 100%;
+        /* 2026-12-04 老板方案 B：编号框加大到一眼能找到 —— 绿描边常亮、字号 14、加高居中 */
+        min-height: 32px;
+        font-size: 14px;
+        font-weight: 500;
+        text-align: center;
+        padding: 4px 6px;
+        border: 1.5px solid var(--vscode-charts-green, #23a884);
+        border-radius: 6px;
+        background: var(--vscode-input-background, transparent);
+        color: var(--vscode-input-foreground, inherit);
+        box-sizing: border-box;
+      }
+      .wm-cell input::placeholder {
+        color: var(--vscode-descriptionForeground, #999);
+        opacity: 0.8;
+      }
+      .wm-cell input:focus {
+        outline: none;
+        border-color: var(--vscode-focusBorder, #23a884);
+        box-shadow: 0 0 0 1px var(--vscode-focusBorder, #23a884);
+      }
+      .wm-grid-hint {
+        font-size: 11px;
+        opacity: 0.65;
+        margin: 6px 0 0;
+      }
     </style>
   </head>
   <body>
@@ -213,7 +345,13 @@
       <button data-action="openTargetFolder" data-target-id="wm_src">打开目录</button>
     </div>
 
-    <div class="wm-params">
+    <!-- 水印参数折叠条：设置好基本不再动（2026-12-04 老板），状态存本机 prefs；
+         顺序（2026-12-04 老板定）：源选择 → 参数（可折叠）→ tab → 预览（仅水印）→ 编号区 -->
+    <!-- 水印参数折叠条：设置好基本不再动（2026-12-04 老板），状态存本机 prefs；
+         参数在 tab 上面、tab 在预览上方（2026-12-04 老板定的顺序） -->
+    <button id="wmParamsToggle" class="wm-fold-toggle" type="button" aria-expanded="true">水印参数（设置好基本不用再动）▴</button>
+
+    <div id="wmParamsBody" class="wm-params">
       <label class="form-label">水印文字</label>
       <!-- 文字支持 1~2 行（2026-11-23 老板：如 cheris / 克里希斯，两行自动居中对齐）；
            回车换行，行数多了截到 2 行。单行用法跟以前完全一样 -->
@@ -287,26 +425,47 @@
         <option value="jpeg">JPG 高质量</option>
         <option value="png">PNG 无损</option>
       </select>
+    </div>
 
-      <label class="form-label">输出目录</label>
-      <div class="wm-src-row" style="margin-bottom: 0">
-        <input id="wm_outDir" readonly placeholder="默认：源文件夹（整批=建「水印_时间戳」子夹；挑图=直接放，加_水印后缀）" />
-        <button id="wmPickOutBtn">选输出目录</button>
-        <button id="wmResetOutBtn">默认</button>
+    <div class="wm-mode-seg">
+      <button id="wmModePlain" class="on" type="button">① 仅水印</button>
+      <button id="wmModeCodes" type="button">② 水印 + 编号</button>
+    </div>
+
+    <!-- 输出目录：经常要换，放 tab 下面、不进参数折叠区（2026-12-04 老板） -->
+    <label class="form-label">输出目录</label>
+    <div class="wm-src-row" style="margin-bottom: 10px">
+      <input id="wm_outDir" readonly placeholder="默认：源文件夹（整批=建「水印_时间戳」子夹；挑图=直接放，加_水印后缀）" />
+      <button id="wmPickOutBtn">选输出目录</button>
+      <button id="wmResetOutBtn">默认</button>
+    </div>
+
+    <!-- 仅水印模式才显示预览（2026-12-04 老板：点了水印+编号就不要展示预览区） -->
+    <div id="wmPanePlain" class="wm-mode-pane">
+      <div class="wm-preview-wrap">
+        <button id="wmPrevBtn" class="wm-nav wm-nav-l" hidden title="上一张（← 方向键）">‹</button>
+        <img id="wmPreviewImg" alt="预览" />
+        <button id="wmNextBtn" class="wm-nav wm-nav-r" hidden title="下一张（→ 方向键）">›</button>
+        <div id="wmPreviewStatus">选好图片后自动出预览；参数一动就重渲</div>
       </div>
     </div>
 
-    <div class="wm-preview-wrap">
-      <button id="wmPrevBtn" class="wm-nav wm-nav-l" hidden title="上一张（← 方向键）">‹</button>
-      <img id="wmPreviewImg" alt="预览" />
-      <button id="wmNextBtn" class="wm-nav wm-nav-r" hidden title="下一张（→ 方向键）">›</button>
-      <div id="wmPreviewStatus">选好图片后自动出预览；参数一动就重渲</div>
+    <div id="wmPaneCodes" class="wm-mode-pane" hidden>
+      <div class="wm-grid-bar">
+        <span><b id="wmGridPage">第 1 / 1 页</b> · 已填 <b id="wmGridFilled">0</b> 张</span>
+        <span class="wm-grid-nav">
+          <button id="wmGridPrev" type="button" title="上一页">‹</button>
+          <button id="wmGridNext" type="button" title="下一页">›</button>
+        </span>
+      </div>
+      <div id="wmGrid" class="wm-grid"></div>
+      <p class="wm-grid-hint">每张图下填编号 → 生成时叠到图片中央底部（黑底白字）；留空 = 该图只加水印不标编号。编号按文件名记住，翻页/关面板都不丢。</p>
     </div>
 
     <div class="wm-run-row">
-      <button id="wmRunBtn" class="wm-run">批量生成并保存</button>
+      <button id="wmRunBtn" class="wm-run">生成水印并保存</button>
       <button id="wmOpenOutBtn" disabled title="生成完成后可用">📂打开输出目录</button>
     </div>
-    <p class="wm-hint">水印大小会按图宽自适应（参数以 1200px 宽的参考图为准，大图整体放大、小图整体缩小，批量出的水印视觉一致）。输出规则：选文件夹（整批）→ 目标下新建「水印_时间戳」子夹；选图片（挑图）→ 直接放进目标目录、文件名加 _水印 后缀。目标默认源位置，配置了「输出目录」就用它；点「批量生成并保存」还会再确认一次，可临时换目录。原图不动</p>
+    <p class="wm-hint">水印大小会按图宽自适应（参数以 1200px 宽的参考图为准，大图整体放大、小图整体缩小，批量出的水印视觉一致）。①仅水印：选文件夹→新建「水印_时间戳」子夹；选图片→直接放入目标目录、加 _水印 后缀。②水印+编号：填了编号的图在中央底部叠编号角标，其余落盘规则相同。目标默认源位置，配置了「输出目录」就用它；生成时会再确认一次，可临时换目录。原图不动</p>
   </body>
 </html>

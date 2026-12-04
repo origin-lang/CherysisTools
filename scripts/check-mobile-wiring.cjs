@@ -1073,7 +1073,8 @@ const liveFn = (name) => {
     fails.push("顶栏没有「配置」那颗（#liveCfgBtn）：编号怎么标在手机上就没地方改");
   }
   // 2026-11-25 晚老板：「加一组能不能右下角显示一个 + 号那种，悬浮，而不是一行」
-  // → 底栏那条 .lv-addbar 整条撤了：加组变 .lv-fab 圆钮、生成长图搬进设置弹层 #liveCfg。
+  // → 底栏那条 .lv-addbar 整条撤了：加组变 .lv-fab 圆钮；生成长图先收进设置弹层，
+  //   2026-12-03 再挪进右上角菜单 #liveMenu（编号标注同时挪到排品表上方折叠区）。
   if (/class="lv-addbar"/.test(html)) {
     fails.push("index.html 又出现 .lv-addbar：底栏那条已撤（加组改悬浮圆钮、生成长图进设置）");
   }
@@ -1082,8 +1083,8 @@ const liveFn = (name) => {
   }
   if (!/id="liveGenLong"/.test(html)) {
     fails.push("#liveGenLong 不见了：生成长图没地方点");
-  } else if (!/id="liveCfgHint"[\s\S]{0,600}?id="liveGenLong"/.test(html)) {
-    fails.push("#liveGenLong 不在设置弹层里：生成长图是重活、误触代价大，必须收进 ⚙（2026-11-25 晚）");
+  } else if (!/id="liveMenu"[\s\S]{0,600}?id="liveGenLong"/.test(html)) {
+    fails.push("#liveGenLong 不在右上角菜单里：生成长图是重活、误触代价大，必须收进 ⚙ 菜单（2026-12-03 改右上角）");
   }
   if (!/id="liveGenLongT"/.test(html)) {
     fails.push("生成长图少了 #liveGenLongT：生成中改字不能整颗 textContent（会把下面那行说明冲掉）");
@@ -1210,8 +1211,8 @@ const liveFn = (name) => {
     if (!/skipConfirm:\s*true/.test(ljs)) {
       fails.push("生成消息没带 skipConfirm:true：网页版会把「确认输出目录」当成取消，手机上点生成像没反应");
     }
-    if (!/function genStart\(kind, groups\)/.test(ljs)) {
-      fails.push("没有 genStart()：几个入口（每组 / 长图）就会各拼一遍消息，改一处必漏三处");
+    if (!/function genStart\(kind, groups, opts\)/.test(ljs)) {
+      fails.push("没有 genStart()：几个入口（每组 / 长图 / 全部九宫格）就会各拼一遍消息，改一处必漏三处");
     }
     // 进度：done / cancelled / error 三条终态里没把忙碌态收掉，按钮会永远停在「生成中」
     const st = liveFn("bindGenStatus");
@@ -1478,6 +1479,13 @@ const liveFn = (name) => {
       if (!/\.lv-fab\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
         fails.push("liveorder.css 缺 .lv-fab[hidden]{display:none}：切到点单时「加一组」圆钮还浮着");
       }
+      // 2026-12-03：编号怎么标只在排品表出现，点单排款必须藏掉（setView + CSS 两头钉）
+      if (!/labelBox\.hidden\s*=\s*!plan/.test(lo)) {
+        fails.push("setView 没藏 #liveLabelBox：切到点单排款时「编号怎么标」还露在上面");
+      }
+      if (!/\.lv-labelbox\[hidden\]\s*\{[^}]*display:\s*none/.test(locss)) {
+        fails.push("liveorder.css 缺 .lv-labelbox[hidden]{display:none}：点单视图藏不住编号怎么标");
+      }
       // 2026-11-17：清空入口从列表尾巴撤到顶栏 ⚙——尾巴按钮必须不在，分发必须在
       if (/loClearBtn/.test(html)) {
         fails.push("index.html 还有 #loClearBtn：清空入口已在顶栏 ⚙（点单视图），列表尾巴的按钮要撤掉");
@@ -1491,6 +1499,19 @@ const liveFn = (name) => {
       // 2026-11-17 晚老板：⚙ 在点单视图要弹**子页面**（像排品表那样），清空他自己点
       if (!/function openCfg\(/.test(lo) || !/loCfgClear/.test(lo)) {
         fails.push("liveorder.js 缺设置子页面（openCfg/#loCfgClear）：点单视图的 ⚙ 没有子页面，以后加功能没地方放");
+      }
+      // 2026-12-03 老板：点单设置也改成右上角下拉菜单（跟排品表 #liveMenu 同款），不再是底部弹层
+      if (!/id="loCfg" class="lv-menu"/.test(html)) {
+        fails.push("#loCfg 不是 .lv-menu 右上角下拉：老板 12-03 要点单设置也跟排品表一样从 ⚙ 下方弹出");
+      }
+      if (/id="loCfg" class="lv-sheetbg"/.test(html)) {
+        fails.push("#loCfg 又变回底部弹层 .lv-sheetbg：12-03 已改右上角下拉");
+      }
+      if (!/planMenu\.hidden\s*=\s*true/.test(lo)) {
+        fails.push("openCfg 没互斥收起排品表菜单：同一个 ⚙ 切到点单视图会同时冒出两个菜单");
+      }
+      if (!/closest\("#loCfg"\)/.test(lo)) {
+        fails.push("点单设置菜单没有「点外面收起」：改成下拉后没有灰蒙层，点别处不会关");
       }
       if (!/clearLiveOrders/.test(lo) || !/window\.confirm/.test(lo)) {
         fails.push("liveorder.js 的清空没有一次确认弹窗：要跟排品表「清空所有格子」同款（点一下→弹窗确认→才清）");

@@ -26,6 +26,7 @@ import {
 const IMG_SUFFIX = new Set([".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"]);
 const PREFS_KEY = "wmTool.params";
 const OUT_KEY = "wmTool.outDir";
+const CODES_KEY = "wmTool.codes";
 
 function stamp(): string {
   const d = new Date();
@@ -56,6 +57,30 @@ function resolveSource(source: any): string[] {
   return [];
 }
 
+/**
+ * 九宫格编号清单：缩略图在后端压成长边 320 的 jpeg base64 直接回传。
+ * 为什么不走 ctx.imageUrl 的资源 URI：webview 的 localResourceRoots 白名单是面板创建时
+ * 按当时的图片根目录收集的，用户任选的文件夹/文件不在里面 → <img> 全破（2026-12-04 实测）。
+ * 长边 320（不是 240）：格子小但编号字要看得清，320 比 240 清晰一档，单张仍只 ~25KB。
+ * 单张读挂了不拖累整批（thumb 留空，前端显示文件名占位）。
+ */
+async function listForGrid(files: string[]): Promise<Array<{ name: string; thumb: string }>> {
+  return Promise.all(
+    files.map(async (fp) => {
+      try {
+        const buf = await sharp(await fs.promises.readFile(fp), { limitInputPixels: false })
+          .rotate()
+          .resize({ width: 320, height: 320, fit: "inside", withoutEnlargement: true })
+          .jpeg({ quality: 80 })
+          .toBuffer();
+        return { name: path.basename(fp), thumb: `data:image/jpeg;base64,${buf.toString("base64")}` };
+      } catch {
+        return { name: path.basename(fp), thumb: "" };
+      }
+    }),
+  );
+}
+
 export const watermarkTool: ToolDefinition = {
   toolName: "watermarkTool",
   category: "utility",
@@ -65,14 +90,39 @@ export const watermarkTool: ToolDefinition = {
   async handleMessage(msg, ctx) {
     switch (msg.type) {
       case "wmInit": {
-        // 把上次的参数发回去（存本机 prefs，不进共享盘）
+        // 把上次的参数 + 编号映射发回去（存本机 prefs，不进共享盘）
         const saved = ctx.prefs.get(PREFS_KEY);
-        ctx.postToWebview({ type: "wmPrefs", params: saved ?? DEFAULT_PARAMS, outDir: ctx.prefs.get(OUT_KEY) });
+        ctx.postToWebview({
+          type: "wmPrefs",
+          params: saved ?? DEFAULT_PARAMS,
+          outDir: ctx.prefs.get(OUT_KEY),
+          codes: ctx.prefs.get(CODES_KEY) ?? {},
+          mode: ctx.prefs.get("wmTool.mode") ?? "plain",
+          paramsOpen: ctx.prefs.get("wmTool.paramsOpen") ?? true,
+        });
         break;
       }
       case "wmSaveParams": {
         await ctx.prefs.update(PREFS_KEY, normParams(msg.params));
         await ctx.prefs.update(OUT_KEY, String(msg.outDir || "").trim());
+        break;
+      }
+      case "wmSaveCodes": {
+        // 编号按文件名存本机（关掉面板再回来还在）；只留非空值，文件名一律去空
+        const codes: Record<string, string> = {};
+        const raw = msg.codes && typeof msg.codes === "object" ? msg.codes : {};
+        for (const k of Object.keys(raw)) {
+          const v = String(raw[k] || "").trim();
+          if (v) codes[String(k).trim()] = v;
+        }
+        await ctx.prefs.update(CODES_KEY, codes);
+        break;
+      }
+      case "wmSaveMode": {
+        await ctx.prefs.update("wmTool.mode", msg.mode === "codes" ? "codes" : "plain");
+        if (typeof msg.paramsOpen === "boolean") {
+          await ctx.prefs.update("wmTool.paramsOpen", msg.paramsOpen);
+        }
         break;
       }
       case "wmPickOutFolder": {
@@ -87,6 +137,7 @@ export const watermarkTool: ToolDefinition = {
         const folder = await ctx.selectFolder("选择图片文件夹");
         if (folder) {
           ctx.postToWebview({ type: "wmPickedFolder", folder });
+          ctx.postToWebview({ type: "wmImageList", items: await listForGrid(resolveSource({ folder })) });
         }
         break;
       }
@@ -94,6 +145,7 @@ export const watermarkTool: ToolDefinition = {
         const files = await ctx.selectFiles({ 图片: ["jpg", "jpeg", "png", "gif", "bmp", "webp"] });
         if (files.length) {
           ctx.postToWebview({ type: "wmPickedFiles", files });
+          ctx.postToWebview({ type: "wmImageList", items: await listForGrid(files) });
         }
         break;
       }
@@ -167,6 +219,11 @@ export const watermarkTool: ToolDefinition = {
           ctx.log("❌请先选择图片文件夹或图片");
           break;
         }
+        // 「水印+编号」模式：msg.codes 按文件名取编号叠角标。**VS Code 端只落盘、不打包**
+        // （打包是浏览器端的事，2026-12-04 老板定）。仅水印模式 codes 为空，行为跟以前一字不差。
+        const codes: Record<string, string> =
+          msg.codes && typeof msg.codes === "object" ? msg.codes : {};
+        const badgeOf = (name: string): string => String(codes[name] || "").trim();
         const baseDir = msg.source?.folder
           ? path.resolve(String(msg.source.folder))
           : path.dirname(files[0]);
@@ -227,7 +284,8 @@ export const watermarkTool: ToolDefinition = {
           fs.mkdirSync(outDir, { recursive: true });
         }
         const suffix = fromFolder ? "" : "_水印";
-        ctx.log(`【源】${files.length} 张图`);
+        const filled = files.filter((fp) => badgeOf(path.basename(fp))).length;
+        ctx.log(`【源】${files.length} 张图${filled ? `（已填编号 ${filled} 张）` : ""}`);
         ctx.log(`【输出】${outDir}${fromFolder ? "" : "（直接放入）"}`);
         ctx.log(`【参数】"${p.text}" ｜ ${modeLabel} ｜ 角度${p.angle}° 透明度${p.opacity}% 间距${p.spacing} 单元${p.unit}`);
         ctx.log(`【格式】${fmtLabel}`);
@@ -239,14 +297,21 @@ export const watermarkTool: ToolDefinition = {
             const name = path.basename(fp);
             try {
               const src = await fs.promises.readFile(fp);
-              const { buf, ext } = await applyWatermark(src, p, fmt, path.extname(fp));
+              const badge = badgeOf(name);
+              const { buf, ext } = await applyWatermark(
+                src,
+                p,
+                fmt,
+                path.extname(fp),
+                badge ? { badgeText: badge } : undefined,
+              );
               let out = path.join(outDir, name.replace(/\.[^.]+$/, "") + suffix + "." + ext);
               for (let i = 2; fs.existsSync(out); i++) {
                 out = path.join(outDir, name.replace(/\.[^.]+$/, "") + suffix + "_" + i + "." + ext);
               }
               await fs.promises.writeFile(out, buf);
               ok += 1;
-              ctx.log(`✔ ${name}（${(buf.length / 1024).toFixed(0)}KB）`);
+              ctx.log(`✔ ${name}${badge ? " → " + badge : ""}（${(buf.length / 1024).toFixed(0)}KB）`);
             } catch (e: any) {
               fail += 1;
               ctx.log(`[失败] ${name} ｜ ${String(e.message)}`);

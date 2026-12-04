@@ -492,7 +492,7 @@
       showImageCtxMenu(rect.left, rect.bottom, [
         {
           label: "全部编号",
-          title: "排品里全部有效编号，英文逗号分隔（按分组、格子顺序）",
+          title: "排品里全部有效编号，空格分隔（按分组、格子顺序；复制后可直粘到编号搜索框）",
           run: copyLiveCodes,
         },
         {
@@ -508,14 +508,15 @@
       ]);
     }
 
-    // 1) 全部编号：逗号分隔。不去重——"全部"按字面走，同款在多组各占一格就各算一次。
+    // 1) 全部编号：空格分隔（2026-12-03 老板拍板，跟编号搜索的空格语法同口径，粘过去直接能筛）。
+    //    不去重——"全部"按字面走，同款在多组各占一格就各算一次。
     function copyLiveCodes() {
       const rows = liveCopyRows();
       if (!rows.length) {
         toast("没有可复制的排品");
         return;
       }
-      copyText(rows.map((r) => r.code).join(","), `已复制 ${rows.length} 个编号 ✅`);
+      copyText(rows.map((r) => r.code).join(" "), `已复制 ${rows.length} 个编号 ✅`);
     }
 
     // 2) 分组信息：原来的复制清单，输出格式一个字不动

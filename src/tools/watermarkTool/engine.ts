@@ -507,6 +507,21 @@ function blendTile(
  * 先把角标渲染成一块"刚好包住"的 RGBA 小瓦片（底 alpha=0.45、字不透明），
  * 再按像素混进 dst 的底部中间（左右居中、离底 margin）。SVG 的 escape 自己处理（编号只含字母数字，安全）。
  */
+/**
+ * 角标文字宽度估算（单位 = 字号 em）：汉字/全角/韩文/emoji 按 **1 个字宽**，其余按 0.62。
+ * 原来一律按 0.62 算 —— 中文编号被估窄，SVG 视口装不下，**后半截直接被裁掉**
+ * （老板 2026-12-04：「字数一多后面就看不见了」）。英文数字仍走 0.62，外观跟以前一模一样。
+ */
+const WIDE_CHAR_RE =
+  /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|[\uD800-\uDBFF][\uDC00-\uDFFF]/;
+function badgeWidthEm(text: string): number {
+  let em = 0;
+  for (const ch of Array.from(text)) {
+    em += WIDE_CHAR_RE.test(ch) ? 1 : 0.62;
+  }
+  return em;
+}
+
 async function blendBadge(
   dst: Buffer,
   dw: number,
@@ -515,15 +530,28 @@ async function blendBadge(
   font: number,
   margin: number,
 ): Promise<void> {
-  const pad = Math.round(font * 0.55);
-  const tw = Math.ceil(text.length * font * 0.62 + pad * 2);
-  const th = Math.ceil(font + pad * 1.4);
-  const rx = Math.round(font * 0.25);
+  const needEm = badgeWidthEm(text);
+  const widthAt = (f: number) => Math.ceil(needEm * f + Math.round(f * 0.55) * 2);
+  // 宽度上限＝图宽（左右各留一个 margin）。老板 2026-12-04：「只要不超过这张图的最大限制，
+  // 就别限制它的长度；真比图还长，那裁断也认」——但能救就救：**先缩字号**让字完整放进去
+  // （最低 55%，再小就看不清了），缩到底还放不下才真的裁。
+  const maxTw = Math.max(Math.round(font * 1.5), dw - margin * 2);
+  let usedFont = font;
+  let tw = widthAt(font);
+  if (tw > maxTw) {
+    const minFont = Math.max(16, Math.round(font * 0.55));
+    // needEm*f + 1.1f ≤ maxTw  →  f ≤ maxTw / (needEm + 1.1)
+    usedFont = Math.max(minFont, Math.floor(maxTw / (needEm + 1.1)));
+    tw = Math.min(widthAt(usedFont), maxTw);
+  }
+  const pad = Math.round(usedFont * 0.55);
+  const th = Math.ceil(usedFont + pad * 1.4);
+  const rx = Math.round(usedFont * 0.25);
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${tw}" height="${th}">` +
     `<rect x="0" y="0" width="${tw}" height="${th}" rx="${rx}" fill="#000" fill-opacity="0.45"/>` +
-    `<text x="${pad}" y="${Math.round(th / 2 + font * 0.35)}" ` +
-    `font-family="Arial,Helvetica,sans-serif" font-size="${font}" font-weight="700" fill="#fff">` +
+    `<text x="${pad}" y="${Math.round(th / 2 + usedFont * 0.35)}" ` +
+    `font-family="Arial,Helvetica,sans-serif" font-size="${usedFont}" font-weight="700" fill="#fff">` +
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") +
     `</text></svg>`;
   const t = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });

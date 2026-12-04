@@ -1071,8 +1071,11 @@
   // 单值精确匹配、写错时 bad=true 不静默出空表）。两份代码物理分离（手机页是独立静态文件，
   // 引不到 client-product.js），所以改了一边另一边必须跟着改 —— scripts/check-shopTool-parity.cjs
   // 会同时跑两边的 parseCodeQuery 比对输出，只改一处会直接红。
+  // 一个范围项：字母+数字 ~ 字母+数字。normalizeCodeQuery 会先把 ~ 两侧空格吸掉，这里保持紧凑匹配
   var CODE_TERM_RE = /^([A-Za-z]?)(\d{1,4})\s*~\s*([A-Za-z]?)(\d{1,4})$/;
-  var CODE_LIST_RE = /[,，、;；\n\r]+/;
+  // 列表分隔（2026-12-03 老板拍板）：空格为主——跟名称搜索的空格习惯统一，微信/备忘录粘贴的
+  // 空格（或换行）编号串直接可用；逗号/顿号/分号保留兼容，老写法不失效。与电脑版逐字一致。
+  var CODE_LIST_RE = /[\s,，、;；]+/;
   var CODE_HAS_RANGE_RE = /~/;
 
   /**
@@ -1082,13 +1085,21 @@
    * 手机上是中文输入法，波浪号默认就是全角「～」，而 CODE_TERM_RE 只认 ASCII 的 ~（U+007E）。
    * 于是同一个「A1～A33」在电脑键盘上筛得出来，在手机上直接判成写错、一个都不命中，
    * 看着就是「填了没反应」—— 这就是「电脑没问题、手机不行」的真正原因。
+   *
+   * 只归这几类语义无歧义的字符：
+   *  - ～ U+FF5E 全角波浪号、〜 U+301C 波折号 → ~（都是「到」）
+   *  - ，U+FF0C 全角逗号 → ,、、U+3001 顿号 → ,（分隔符，与 CODE_LIST_RE 配套）
+   *  - 全角空格 → 半角
+   *  - ~ 两侧空格吸掉：空格现在是分隔符，不吸的话「L1 ~ L33」会被按空格拆成三段废掉——
+   *    先把区间缝回一个词，再按空格分段。
    */
   function normalizeCodeQuery(raw) {
     return String(raw === undefined || raw === null ? "" : raw)
       .replace(/[\uFF5E\u301C]/g, "~")
       .replace(/\uFF0C/g, ",")
       .replace(/\u3001/g, ",")
-      .replace(/\u3000/g, " ");
+      .replace(/\u3000/g, " ")
+      .replace(/\s*~\s*/g, "~");
   }
   var CODE_BAD_HINT = {
     mixedPrefix: "两侧字母不一致：请用同一个字母，如 A1~A33",
@@ -1115,7 +1126,7 @@
     return { p: (m[1] || "A").toUpperCase(), n: n }; // 排序/区间比对用，与电脑端 parseCodeTok 逐字一致（parity 钉着）
   }
 
-  /** 解析编号表达式 → { terms, bad, msg }：逗号分段取并集；含 ~ 走区间，带字母单值走精确，其余走子串。 */
+  /** 解析编号表达式 → { terms, bad, msg }：空格分段（兼容逗号）取并集；含 ~ 走区间，带字母单值走精确，其余走子串。 */
   function parseCodeQuery(raw) {
     var q = { terms: [], bad: false, msg: "" };
     var groups = normalizeCodeQuery(raw).split(CODE_LIST_RE);
@@ -6638,11 +6649,13 @@
         commitQ();
       }
     };
+    // 清空 ✕ 不再模拟打字：编号档的 oninput 故意不提交（区间语法有中间态），
+    // 模拟打字只会清了输入框、留着已提交的 state.q → 点 ✕ 列表不回全表。
+    // 统一走 clearOne("q") —— 条件条那颗 ✕ 和「清除全部」本来就是这条路径，名称/编号同口径。
     $("qWipe").onclick = function () {
-      $("q").value = "";
+      clearOne("q"); // 清 state.q + 输入框、写法提示、列表、条件条、页码一次到位
+      syncQWipe();
       $("q").focus();
-      // dispatch 一发 input（带 bubbles）：列表/提示全走既有的 oninput 链路
-      $("q").dispatchEvent(new Event("input", { bubbles: true }));
     };
     $("pagePrev").onclick = function () {
       if (state.page > 0) {
