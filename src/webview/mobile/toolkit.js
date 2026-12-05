@@ -34,6 +34,11 @@
     { id: "wmtool", icon: "🖼️", name: "图片水印", screen: "screen-wmtool" },
     // 买家秀快查（2026-12-04）：直播中搜编号/名称直接看+导买家秀，商品只读
     { id: "showcase", icon: "📸", name: "买家秀", screen: "screen-showcase" },
+    // 样品做货单（2026-12-05）：供应商样品四列表格，落库+Excel 嵌图导出。
+    // 2026-12-05 晚老板改名「样品做货单」（内部 id samplelist 不动，免得全链路跟着迁）
+    { id: "samplelist", icon: "🧾", name: "样品做货单", screen: "screen-samplelist" },
+    // 商家进货单（2026-12-05 晚）：一次性发给商家的要货单草稿，勾哪几行导出就带哪几行
+    { id: "merchantorder", icon: "🛒", name: "商家进货单", screen: "screen-merchantorder" },
   ];
 
   function render() {

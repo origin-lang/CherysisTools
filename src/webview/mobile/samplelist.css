@@ -1,0 +1,325 @@
+/* ===== 工具箱 · 样品清单（2026-12-05）===== 独立一份，配色只用 :root 变量。
+   想整体摘掉：删本文件 + samplelist.js + index.html 里 #screen-samplelist + toolkit.js 那张卡 + 两行引入。
+   ⚠️ input 字号一律 ≥16px（iOS 聚焦 <16px 的框整页放大，屡犯）。 */
+
+.sl-bar {
+  display: flex;
+  flex-wrap: wrap; /* 四颗按钮窄机换行，别挤成一条 */
+  gap: 8px;
+  padding: 6px var(--pad) 8px;
+  /* 在 .content（滚动区）外面 = 物理置顶（这个保留）。
+     底色纯白 #fff + 分隔线（老板 20:44：按钮纯文字无框，背景是白色） */
+  flex: none;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+/* 文字钮（不要外面的框）：纯文字 + 悬浮垫浅色；
+   选图片/空行/导出=绿字，清空=红字 */
+.sl-btn {
+  flex: 1;
+  height: 40px;
+  min-height: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--brand);
+  font-size: 15px;
+  font-weight: 600;
+}
+.sl-btn:active,
+.sl-btn:hover {
+  background: var(--soft);
+}
+.sl-btn.ghost {
+  color: var(--brand);
+}
+.sl-btn.danger {
+  color: var(--danger);
+}
+.sl-btn:disabled {
+  opacity: 0.35;
+}
+.sl-hint {
+  margin: 0 var(--pad) 10px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.sl-drop {
+  margin: 0 var(--pad) 12px;
+  padding: 18px 10px;
+  border: 1.5px dashed var(--brand);
+  border-radius: 10px;
+  background: rgba(35, 168, 132, 0.04);
+  color: var(--brand);
+  font-size: 14px;
+  text-align: center;
+}
+.sl-drop-on {
+  background: rgba(35, 168, 132, 0.14);
+}
+
+.sl-empty {
+  margin: 30px var(--pad);
+  padding: 30px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  line-height: 1.7;
+}
+
+/* 表头 + 行：六列（序号 / 手柄 / 名称 / 图片 / 日期 / 备注 / 删）。电脑宽屏列宽放宽 */
+.sl-thead,
+.sl-row {
+  display: grid;
+  grid-template-columns: 30px 24px minmax(0, 1.2fr) 80px minmax(0, 1fr) minmax(0, 1.4fr) 30px;
+  gap: 6px;
+  align-items: center;
+  padding: 6px var(--pad);
+  box-sizing: border-box;
+}
+.sl-thead {
+  position: sticky;
+  /* 桌面（≥820）表格不横滑，表头 sticky 顶在 .content 顶上（按钮条已在滚动区外面）；
+     手机（≤819）在下面那条媒体查询里撤掉 sticky —— thead 卡在横滑容器里 sticky 会
+     失灵，表头半透明盖在行上「悬浮」（老板 20:24 截图踩到） */
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.sl-row {
+  min-height: 76px;
+  border-bottom: 0.5px solid var(--line);
+  background: var(--card);
+}
+.sl-row.sl-dragging {
+  opacity: 0.45;
+}
+.sl-row.sl-drop-target {
+  box-shadow: inset 0 2px 0 var(--brand);
+}
+.sl-num {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sl-grip {
+  color: var(--muted);
+  font-size: 15px;
+  cursor: grab;
+  text-align: center;
+  user-select: none;
+}
+.sl-row input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  font-size: 16px; /* ≥16px：iOS 聚焦不放大 */
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  box-sizing: border-box;
+}
+.sl-row textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px; /* JS autoGrow 会按内容覆盖；这里只兜底首帧 */
+  padding: 8px;
+  font: inherit;
+  font-size: 16px; /* ≥16px：iOS 聚焦不放大 */
+  line-height: 1.4;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  box-sizing: border-box;
+  overflow: hidden; /* 跟着内容长高，不要内部滚动条 */
+  resize: none; /* 高度由 JS 管，别让用户拖出两种口径 */
+}
+.sl-row input:focus,
+.sl-row textarea:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+.sl-note-preview {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--fg);
+  font-size: 16px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sl-note-preview:active {
+  border-color: var(--brand);
+}
+.sl-note-empty {
+  color: var(--muted);
+}
+.sl-note-panel {
+  display: flex;
+  flex-direction: column;
+  height: 76vh;
+  max-height: 640px;
+  box-sizing: border-box;
+}
+.sl-note-input {
+  flex: 1;
+  width: 100%;
+  min-height: 180px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 16px;
+  line-height: 1.6;
+  resize: none;
+  box-sizing: border-box;
+}
+.sl-note-input:focus {
+  border-color: var(--brand);
+  outline: none;
+}
+.sl-note-tip {
+  flex: none;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* 导出二选一：Excel / 图片。走全局 .sheetbg/.sheet，只补两颗选项的外观 */
+.sl-exp-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+}
+.sl-exp-opt + .sl-exp-opt {
+  margin-top: 8px;
+}
+.sl-exp-opt em {
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.sl-exp-opt:active {
+  border-color: var(--brand);
+}
+.sl-photo {
+  width: 80px;
+  height: 64px;
+  border-radius: 8px;
+  background: var(--soft);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sl-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.sl-noimg {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sl-del {
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--danger);
+  font-size: 18px;
+  line-height: 30px;
+}
+.sl-del:active {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* 手机：四钮一行不换行；表格加宽后左右滑动，日期/备注不再挤在一起。
+   拖拽虚线框是电脑端手势，手机上没有拖拽 —— 整块藏掉（老板 20:10：占地方） */
+@media (max-width: 819px) {
+  .sl-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .sl-drop {
+    display: none;
+  }
+  /* 表头跟着表格左右滑（不 sticky）：卡在横滑容器里的 sticky 会失灵，
+     表头盖在行上像悬浮（老板 20:24 截图踩到）——手机上干脆不吸顶 */
+  .sl-thead {
+    position: static;
+  }
+  .sl-bar .sl-btn,
+  .sl-bar .sl-btn.danger {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .sl-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  #slTable {
+    min-width: 740px;
+  }
+  .sl-thead,
+  .sl-row {
+    grid-template-columns: 30px 24px 130px 90px 140px 180px 30px;
+  }
+  .sl-photo {
+    width: 80px;
+  }
+}
+
+/* 电脑宽屏（≥820px，跟抽屉同断点）：表格铺满抽屉宽度，图片列放大到 120px */
+@media (min-width: 820px) {
+  .sl-thead,
+  .sl-row {
+    grid-template-columns: 30px 24px minmax(0, 1.2fr) 120px minmax(0, 1fr) minmax(0, 1.6fr) 30px;
+  }
+  .sl-photo {
+    width: 120px;
+    height: 88px;
+  }
+}

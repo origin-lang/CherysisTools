@@ -178,6 +178,31 @@ export interface StockInRow {
   name?: string;
 }
 
+/** 样品清单的一行（2026-12-05）：image 是图片**文件名**，不是 base64，落盘位置见 handlers/sample.ts */
+export interface SampleRow {
+  id: number;
+  name: string;
+  image: string;
+  provided: string;
+  note: string;
+  sort: number;
+  created_at: string;
+}
+
+/** 商家进货单的一行（2026-12-05，工具箱独立屏）：一次性发给商家的要货草稿。
+ *  只有「需」，没有拿/差；picked=勾选（导出只带勾选行，勾不同的行发给不同商家）。
+ *  名称/图片**不落库**，显示/导出时按编号现查 —— 跟 purchaseHandlers 同一口径。 */
+export interface MerchantOrderRow {
+  id: number;
+  code: string;
+  qty: number;
+  note: string;
+  /** 0/1：导出只带 1 的行 */
+  picked: number;
+  sort: number;
+  created_at: string;
+}
+
 // 刻意播种为空：等级规则不是每家店都按「一级/二级/三级」分的，硬塞三条示例
 // 反而会让新人以为自己就该这么用。默认走「自定义」——售价自己填，或先留空。
 // 需要示例规则的人在「设置 → 售价规则」点「＋」自己加。
@@ -268,6 +293,18 @@ export interface ShopDB {
   updateRestock(id: number, row: Omit<RestockRow, "id" | "created_at" | "updated_at">): boolean;
   /** **软删除**（deleted=1）：界面看不见，行还在 —— 老板明确"你不能够自己直接删" */
   deleteRestock(ids: number[]): number;
+  // ===== 样品清单（2026-12-05，工具箱独立屏）=====
+  /** 全部样品行（按 sort、id 排，一次读全；行数小） */
+  listSamples(): SampleRow[];
+  /** 整张清单替换：删光旧行再按给定顺序插新行，一个事务里完成。返回行数 */
+  replaceSamples(rows: Array<Omit<SampleRow, "id" | "created_at">>): number;
+  // ===== 商家进货单（2026-12-05，工具箱独立屏）=====
+  /** 全部草稿行（按 sort、id 排，一次读全）。单张草稿，没有"多张单"的概念 */
+  listMerchantOrder(): MerchantOrderRow[];
+  /** 整单备注（整条草稿一份，存 settings 表 key=merchantOrderNote；2026-12-05 晚老板要的） */
+  merchantOrderNote(): string;
+  /** 整张草稿替换：删光旧行再按给定顺序插新行，一个事务里完成（note 传了就一起换）。返回行数 */
+  replaceMerchantOrder(rows: Array<Omit<MerchantOrderRow, "id" | "created_at">>, note?: string): number;
   // ===== 套装（可整体移除）=====
   /** 套装的成员清单（按 sort 排），带子商品**当前**的名称/进价/售价/状态 */
   listSetMembers(setCode: string): SetMemberRow[];
@@ -559,6 +596,34 @@ export function initDB(storageDir: string): boolean {
       created_at TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_live_order_seq ON live_order(seq);
+    -- ===== 样品清单（2026-12-05，工具箱独立屏）=====
+    -- 供应商给的样品：一行一件。图片落 <imageDir>/_样品清单/ 独立子夹，表里只存文件名
+    -- （绝不落商品夹、不混进商品清单）；sort 是显示顺序，手柄拖拽排完**整表替换**重排。
+    -- 整张表当一份清单用，没有"多张清单"的概念，所以不需要清单 id。
+    CREATE TABLE IF NOT EXISTS sample_item (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      name       TEXT NOT NULL DEFAULT '',
+      image      TEXT NOT NULL DEFAULT '',
+      provided   TEXT NOT NULL DEFAULT '',
+      note       TEXT NOT NULL DEFAULT '',
+      sort       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_sample_item_sort ON sample_item(sort, id);
+    -- ===== 商家进货单（2026-12-05，工具箱独立屏）=====
+    -- 一次性发给商家的要货单草稿：一行一个商品编号，只有「需」。
+    -- picked=勾选，导出只带勾选行（同一张草稿勾不同行发给不同商家）。
+    -- 名称/图片不落库、按编号现查（跟 purchaseHandlers 同一口径）；整张表一份草稿，没有单 id。
+    CREATE TABLE IF NOT EXISTS merchant_order_item (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      code       TEXT NOT NULL DEFAULT '',
+      qty        INTEGER NOT NULL DEFAULT 0,
+      note       TEXT NOT NULL DEFAULT '',
+      picked     INTEGER NOT NULL DEFAULT 0,
+      sort       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_merchant_order_item_sort ON merchant_order_item(sort, id);
   `);
   const settleCols = (db.prepare("PRAGMA table_info(monthly_settle)").all() as any[]).map(
     (r) => r.name,
@@ -888,6 +953,24 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
   );
   // 软删除：只把标记立起来。**绝不 DELETE** —— 删错了还能捞回来
   const restockSoftDel = c.prepare("UPDATE restock_track SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0");
+  // ===== 样品清单（2026-12-05）=====
+  const sampleList = c.prepare(
+    "SELECT id, name, image, provided, note, sort, created_at FROM sample_item ORDER BY sort, id",
+  );
+  const sampleClear = c.prepare("DELETE FROM sample_item");
+  const sampleIns = c.prepare(
+    "INSERT INTO sample_item (name, image, provided, note, sort, created_at) " +
+      "VALUES (@name, @image, @provided, @note, @sort, @created_at)",
+  );
+  // ===== 商家进货单（2026-12-05）=====
+  const merchantList = c.prepare(
+    "SELECT id, code, qty, note, picked, sort, created_at FROM merchant_order_item ORDER BY sort, id",
+  );
+  const merchantClear = c.prepare("DELETE FROM merchant_order_item");
+  const merchantIns = c.prepare(
+    "INSERT INTO merchant_order_item (code, qty, note, picked, sort, created_at) " +
+      "VALUES (@code, @qty, @note, @picked, @sort, @created_at)",
+  );
   // ===== 套装（可整体移除）=====
   // 成员列表用编号 JOIN products 拿「当前」的名称/进价/售价/状态 —— 改了子商品，套装这边立刻是新值，
   // 不用任何同步动作。合计值同理：全靠这里现算，绝不落库（落库就会跟子商品真实值不同步）。
@@ -1561,6 +1644,83 @@ const liveStarsIns = c.prepare("INSERT OR IGNORE INTO live_star (code, created_a
           return n;
         });
         return tx(ids);
+      });
+    },
+    // ===== 样品清单（2026-12-05）=====
+    listSamples(): SampleRow[] {
+      return (sampleList.all() as any[]).map((r) => ({
+        id: Number(r.id),
+        name: String(r.name ?? ""),
+        image: String(r.image ?? ""),
+        provided: String(r.provided ?? ""),
+        note: String(r.note ?? ""),
+        sort: Number(r.sort ?? 0),
+        created_at: String(r.created_at ?? ""),
+      }));
+    },
+    replaceSamples(rows): number {
+      // 整张清单替换：删光旧的 + 按前端给的顺序重插，一个事务、一次锁。
+      return withRetry(() => {
+        const tx = c.transaction((list: Array<Omit<SampleRow, "id" | "created_at">>): number => {
+          sampleClear.run();
+          const now = nowStr();
+          for (let i = 0; i < list.length; i++) {
+            const r = list[i];
+            sampleIns.run({
+              name: String(r?.name ?? ""),
+              image: String(r?.image ?? ""),
+              provided: String(r?.provided ?? ""),
+              note: String(r?.note ?? ""),
+              sort: Number.isInteger(r?.sort) ? r.sort : i,
+              created_at: now,
+            });
+          }
+          return list.length;
+        });
+        return tx(rows || []);
+      });
+    },
+    // ===== 商家进货单（2026-12-05）=====
+    listMerchantOrder(): MerchantOrderRow[] {
+      return (merchantList.all() as any[]).map((r) => ({
+        id: Number(r.id),
+        code: String(r.code ?? ""),
+        qty: Number(r.qty ?? 0),
+        note: String(r.note ?? ""),
+        picked: Number(r.picked ?? 0) ? 1 : 0,
+        sort: Number(r.sort ?? 0),
+        created_at: String(r.created_at ?? ""),
+      }));
+    },
+    merchantOrderNote(): string {
+      const r = settingGet.get("merchantOrderNote") as any;
+      return String(r?.value ?? "");
+    },
+    replaceMerchantOrder(rows, note?): number {
+      // 整张草稿替换：删光旧的 + 按前端给的顺序重插，一个事务、一次锁（note 传了就一起换）
+      return withRetry(() => {
+        const tx = c.transaction(
+          (list: Array<Omit<MerchantOrderRow, "id" | "created_at">>, n?: string): number => {
+            merchantClear.run();
+            const now = nowStr();
+            for (let i = 0; i < list.length; i++) {
+              const r = list[i];
+              merchantIns.run({
+                code: String(r?.code ?? ""),
+                qty: Number(r?.qty ?? 0) || 0,
+                note: String(r?.note ?? ""),
+                picked: Number(r?.picked ?? 0) ? 1 : 0,
+                sort: Number.isInteger(r?.sort) ? r.sort : i,
+                created_at: now,
+              });
+            }
+            if (n !== undefined) {
+              settingSet.run("merchantOrderNote", String(n ?? ""));
+            }
+            return list.length;
+          },
+        );
+        return tx(rows || [], note);
       });
     },
     // ===== 套装（可整体移除）=====

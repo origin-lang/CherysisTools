@@ -30,6 +30,8 @@
     <link rel="stylesheet" href="/orderstat.css" />
     <link rel="stylesheet" href="/wmtool.css" />
     <link rel="stylesheet" href="/showcase.css" />
+    <link rel="stylesheet" href="/samplelist.css" />
+    <link rel="stylesheet" href="/merchantorder.css" />
     <!-- ===== 加到主屏幕（PWA-lite）=====
          手机浏览器「添加到主屏幕」后变成全屏图标，没有地址栏。只有 manifest + 这几个 meta，
          **没有 service worker**（667 是局域网纯 HTTP，浏览器不给注册 SW；也正因如此，
@@ -1509,6 +1511,141 @@
       </div>
     </section>
 
+    <!-- ===== 样品做货单（2026-12-05，samplelist.js；晚些老板把「样品清单」改叫这个，内部 id 不动）=====
+         供应商给的样品：一行一件，四列 名称/图片/提供日期/备注。电脑浏览器为主。
+         落 sample_item 表 + 图片落 <imageDir>/_样品清单/（下次打开还在）。
+         骨架只放工具条和表格容器，行/拖拽/空态全在 samplelist.js 里画。 -->
+    <section id="screen-samplelist" class="screen">
+      <header class="bar">
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">样品做货单</span>
+      </header>
+      <!-- 按钮条在滚动区（.content）外面：物理置顶（老板 20:24：跟商家进货单那边一样） -->
+      <div class="sl-bar">
+        <button id="slPick" class="sl-btn" type="button">＋ 选图片</button>
+        <button id="slAdd" class="sl-btn ghost" type="button">＋ 空行</button>
+        <button id="slExport" class="sl-btn" type="button" title="导出 Excel">导出</button>
+        <button id="slClear" class="sl-btn danger" type="button">清空</button>
+      </div>
+      <main class="content">
+        <p class="sl-hint">一行一件；手机可左右滑动表格查看完整列。</p>
+        <div id="slDrop" class="sl-drop">把图片或文件夹拖到这里，加到表格尾部</div>
+        <div class="sl-table-scroll">
+          <div id="slTable"></div>
+        </div>
+      </main>
+      <input id="slFile" type="file" accept="image/*" multiple hidden />
+    </section>
+
+    <!-- 样品备注大输入框（samplelist.js）：手机点表格里的备注预览才打开，电脑仍行内编辑。 -->
+    <div id="slNoteSheet" class="sheetbg sl-note-sheet" role="dialog" aria-modal="true" aria-label="编辑样品备注">
+      <div class="sheet sl-note-panel">
+        <div class="sheetbar">
+          <button id="slNoteCancel" type="button">取消</button>
+          <span id="slNoteTitle" class="sheet-title">编辑备注</span>
+          <button id="slNoteDone" class="primary" type="button">保存</button>
+        </div>
+        <textarea id="slNoteInput" class="sl-note-input" placeholder="写备注，可换行…" aria-label="样品备注"></textarea>
+        <p class="sl-note-tip">支持多行；点「保存」才写回这一行。</p>
+      </div>
+    </div>
+
+    <!-- 样品导出二选一（samplelist.js）：原 Excel 保留，另加整张表格长图 PNG。 -->
+    <div id="slExportSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="导出样品做货单">
+      <div class="sheet">
+        <div class="sheetbar">
+          <span class="sheet-title">导出样品做货单</span>
+        </div>
+        <button id="slExpXlsx" class="sl-exp-opt" type="button">
+          导出 Excel<em>表格文件，图片嵌在图片列里</em>
+        </button>
+        <button id="slExpImg" class="sl-exp-opt" type="button">
+          导出图片<em>整张表格存成一张长图 PNG</em>
+        </button>
+        <div class="sheetbts">
+          <button id="slExportCancel" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 商家进货单（2026-12-05 晚改版，merchantorder.js）=====
+         一次性发给商家的要货单草稿：只有「需」（不是真实进货，没有拿/差、没有采购新货页）。
+         勾哪几行导出长图就带哪几行（同一张草稿勾不同行发给不同商家）。
+         ⭐ 行结构类名（.pit/.pi-*/.pit-x）直接复用 purchase.css —— 界面跟进货单一模一样，
+            这里只放工具条/空态容器/右下角＋；行、编号校验、展开块全在 merchantorder.js 里画。 -->
+    <section id="screen-merchantorder" class="screen">
+      <header class="bar">
+        <button class="back" type="button" data-back-tools>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          <span>工具</span>
+        </button>
+        <span class="title">商家进货单</span>
+      </header>
+      <!-- 顶部操作块：在滚动区（.content）**外面**、页头正下方 —— 物理置顶不参与滚动。
+           sticky 在部分手机 WebView 里不生效（老板实测没顶住），直接挪出滚动区最稳。 -->
+      <div class="mo-topbar">
+        <div id="moOpbar" class="mo-opbar">
+          <div class="mo-batch-anchor">
+            <button id="moAll" class="mo-btn" type="button" title="批量操作：全选 / 取消勾选 / 删除">批量
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+            </button>
+            <!-- 批量菜单：从按钮右下角弹出的小浮层（不是底部弹层），点外面收起 -->
+            <div id="moBatchPop" class="mo-batch-pop" hidden>
+              <button id="moBatchAll" class="mo-batch-item" type="button">批量全选</button>
+              <button id="moBatchNone" class="mo-batch-item" type="button">批量取消勾选</button>
+              <button id="moBatchDel" class="mo-batch-item danger" type="button">批量删除</button>
+            </div>
+          </div>
+          <button id="moExport" class="mo-btn solid" type="button" title="把勾选的行导成长图">导出长图</button>
+          <button id="moClear" class="mo-btn danger" type="button">清空</button>
+          <button id="moSearchToggle" class="mo-btn srch" type="button" title="搜这张单" aria-label="搜这张单（编号或名称）" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="M15.6 15.6 21 21" />
+            </svg>
+          </button>
+        </div>
+        <!-- 搜索行默认收起，放大镜点开/收起（进货单同款灰↔绿）；× 在框内、有字才显示 -->
+        <div id="moSearchbar" class="mo-searchbar" hidden>
+          <div class="mo-search-wrap">
+            <input id="moSearch" type="text" placeholder="搜编号或名称（如 A006）" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="在这张单里搜编号或名称" />
+            <button id="moSearchClear" class="s-clear" type="button" hidden aria-label="清掉搜索">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <main class="content">
+        <div id="moTable"></div>
+      </main>
+      <!-- 右下角「＋」＝加商品面板（进货单同款 .pb-fab）：输编号（可带数量）直接建行；
+           已在单里的编号 → 提示并高亮已有那行；库里没有 → 提示没有、不给建行。 -->
+      <button id="moFab" class="pb-fab" type="button" title="加商品" aria-label="加商品">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
+    </section>
+
+    <!-- 加商品面板（merchantorder.js）：点「＋」弹出，输编号点「添加」就建一行（加完自动关）。
+         sheetbar 只留标题——取消/完成撤了（老板：关面板点外面就行，不需要两颗钮）。 -->
+    <div id="moPickSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="加商品">
+      <div class="sheet">
+        <div class="sheetbar">
+          <span class="sheet-title">加商品</span>
+        </div>
+        <div class="mo-pick-form">
+          <input id="moPickCode" class="mo-pick-code-in" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="编号（如 A006）" aria-label="商品编号" />
+          <button id="moPickAdd" class="mo-pick-add" type="button">添加</button>
+        </div>
+        <p class="mo-pick-tip">库里没有的编号不会加；重复的会亮出那一行。</p>
+      </div>
+    </div>
+
     <!-- ===== 退货核对（2026-10-20，retcheck.js）=====
          粘贴一批条形码做「退货清单」→ 摄像头连续扫：
          在清单里（要退的）= 红 + 高音 + 尬住等「知道了」；不在 = 绿 + 低音，自动下一个。
@@ -1637,5 +1774,8 @@
     <script src="/wmtool.js"></script>
     <!-- 买家秀快查：工具箱里的第 6 个工具（2026-12-04），同上 -->
     <script src="/showcase.js"></script>
+    <script src="/samplelist.js"></script>
+    <!-- 商家进货单：工具箱里的第 8 个工具（2026-12-05 晚），同上 -->
+    <script src="/merchantorder.js"></script>
   </body>
 </html>

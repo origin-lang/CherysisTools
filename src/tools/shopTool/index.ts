@@ -26,6 +26,9 @@ import { restockHandlers } from "./handlers/restock.js";
 import { orderStatHandlers } from "./handlers/orderstat.js";
 // ===== 手机工具箱 · 图片水印（2026-11-30）===== 纯读 + 本机 prefs，不写库
 import { wmToolHandlers } from "./handlers/wmtool.js";
+// ===== 工具箱 · 样品清单（2026-12-05）===== 落 sample_item 表 + 图片落独立子夹
+import { sampleHandlers } from "./handlers/sample.js";
+import { merchantOrderHandlers } from "./handlers/merchantorder.js";
 
 // 自动备份：每日首次启动自动留档（shop_auto_*），破坏性操作前追加留档（shop_pre_*）；两类各自独立配额剪除，只保留最新 N 份，不无限累积。
 const AUTO_BACKUP_KEEP = 14;
@@ -400,6 +403,16 @@ const WRITE_ACTIONS = new Set([
   "restockAdd",
   "restockUpdate",
   "restockDelete",
+  // ===== 样品清单（2026-12-05）===== 写 sample_item 表 + 图片落盘
+  // ⚠️ sampleList 是**纯读**，别放进来（check-server-units 盯着这条）；导出只读也是纯读
+  "sampleSave",
+  "sampleUploadImage",
+  "sampleDeleteImage",
+  "sampleClear",
+  // ===== 商家进货单（2026-12-05）===== 写 merchant_order_item 表
+  // ⚠️ merchantOrderList / merchantOrderExportB64 都是**纯读**，别放进来（同上的闸盯着）
+  "merchantOrderSave",
+  "merchantOrderClear",
 ]);
 
 /**
@@ -1012,6 +1025,10 @@ export const shopTool: ToolDefinition = {
       ...orderStatHandlers(h),
       // ===== 手机工具箱 · 图片水印（2026-11-30）===== 纯读 + 本机 prefs
       ...wmToolHandlers(h),
+      // ===== 工具箱 · 样品清单（2026-12-05）===== 落库 + 图片落盘 + 导出嵌图 Excel
+      ...sampleHandlers(h),
+      // ===== 工具箱 · 商家进货单（2026-12-05 晚）===== 单张要货草稿落库 + 导出勾选行 Excel
+      ...merchantOrderHandlers(h),
 
       // ===== 撤销 / 重做 =====
       async undoRequest() {

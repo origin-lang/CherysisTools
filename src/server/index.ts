@@ -471,7 +471,14 @@ async function main(): Promise<void> {
     }
     // show=1 = 买家秀（2026-11-21）：读商品夹内的「买家秀」子夹，跟卖家图同一个文件名白名单
     const show = url.searchParams.get("show") === "1";
-    const folder = show ? path.join(dir, code, SHOW_DIRNAME) : path.join(dir, code);
+    // sample=1 = 样品清单（2026-12-05）：读 imageDir 下的独立子夹，跟任何商品夹无关。
+    //   code 此时不用（前端固定传 code=sample 占位），名字仍过 isPlainName 白名单。
+    const sample = url.searchParams.get("sample") === "1";
+    const folder = sample
+      ? path.join(dir, "_样品清单")
+      : show
+        ? path.join(dir, code, SHOW_DIRNAME)
+        : path.join(dir, code);
     const files = listImageFiles(folder);
     // 不传 name 就是封面（与扩展同一条口径：夹里按加入时间排的第一张）
     const file = name ? (files.includes(name) ? name : null) : files[0] || null;
