@@ -1244,10 +1244,42 @@
               <button type="button" data-ie-flag="wm">水印</button>
             </div>
           </div>
-          <button type="button" class="ie-go" id="ieExport">导出 Excel</button>
+          <button type="button" class="ie-go" id="ieExport">导出</button>
         </div>
       </main>
     </section>
+
+
+    <!-- 出口二选一（2026-12-06）：一颗「导出」按钮 → 弹层选 Excel / 复制。
+         复制 = 表头 + Tab 分隔纯文本，粘进 Excel/WPS 自动分列；图片是二进制，复制时一律忽略
+         （「图片」那行开关留着，只影响 Excel 出口，不动它）。 -->
+    <div id="ieExportSheet" class="sheetbg" role="dialog" aria-modal="true" aria-label="导出商品">
+      <div class="sheet">
+        <button id="ieDoXlsx" class="p-opt" type="button">
+          <span class="p-opt-ic on">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3.5h7l5 5v12H6z" /><path d="M13 3.5v5h5" /><path d="M12 12.5v4m-2-2 2 2 2-2" />
+            </svg>
+          </span>
+          <span class="p-opt-tx">
+            <span class="p-opt-t">导出 Excel</span>
+            <span class="p-opt-s">带图表格，手机上用 WPS 打开</span>
+          </span>
+        </button>
+        <button id="ieDoCopy" class="p-opt" type="button">
+          <span class="p-opt-ic">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="11" height="13" rx="2" /><rect x="9" y="8" width="11" height="12" rx="2" />
+            </svg>
+          </span>
+          <span class="p-opt-tx">
+            <span class="p-opt-t">复制到剪贴板</span>
+            <span class="p-opt-s">表头 + Tab 分隔，直粘 Excel / WPS（不含图片）</span>
+          </span>
+        </button>
+        <div class="sheetbts"><button id="ieExportCancel" type="button">取消</button></div>
+      </div>
+    </div>
 
     <section id="screen-import" class="screen">
       <header class="bar">
@@ -1470,6 +1502,11 @@
           </div>
         </div>
       </main>
+      <!-- 整屏拖拽导入（2026-12-06）：电脑浏览器拖图/文件夹到水印屏任意位置即可加入待处理。
+           pointer-events:none 别挡事件，drop 落到屏上冒泡给 section 接；[hidden] 时显式压掉 flex。 -->
+      <div id="wmDrop" class="wm-drop" hidden>
+        <div class="wm-drop-tip">松手，导入这里的图片 / 文件夹</div>
+      </div>
     </section>
 
     <!-- ===== 买家秀快查（2026-12-04，showcase.js）=====

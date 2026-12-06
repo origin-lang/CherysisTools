@@ -183,7 +183,7 @@
     }
     var codesOk = scope !== "codes" || parseCodeInput().length > 0;
     ex.disabled = expBusy || !info || !codesOk;
-    ex.textContent = expBusy ? "生成中…" : "导出 Excel";
+    ex.textContent = expBusy ? "生成中…" : "导出";
   }
 
   function paintExport() {
@@ -246,44 +246,47 @@
     paintGo();
   }
 
-  function doExport() {
-    if (expBusy || !info) {
-      return;
-    }
-    var fields = [];
+  /** 勾中的列（编号恒定第一列）—— Excel 与复制共用这一份 */
+  function chosenFields() {
+    var fs = [];
     info.fields.forEach(function (f) {
       if (f.key === "code" || expSel[f.key]) {
-        fields.push(f.key);
+        fs.push(f);
       }
     });
-    if (!fields.length) {
-      fields = ["code"];
+    if (!fs.length) {
+      var code = info.fields.filter(function (f) {
+        return f.key === "code";
+      })[0];
+      fs = [code || { key: "code", label: "编号" }];
     }
-    if (flags.img) {
-      fields.push("_image"); // 后端就是按这个判"带图"的（桌面端同款）
-    }
-    var msg = { inline: 1, fields: fields, square: flags.square ? 1 : 0, watermark: flags.wm ? 1 : 0 };
+    return fs;
+  }
+
+  /** 四档范围定出编号（跟 Excel 同一批）；空/越界这里就 toast 并回 null */
+  function collectCodes() {
     if (scope === "sel") {
       var sel = API.selectedCodes();
       if (!sel.length) {
         toast("先去商品列表勾选（宽屏才有勾选列）", true);
-        return;
+        return null;
       }
-      msg.codes = sel;
-    } else if (scope === "filtered") {
+      return sel;
+    }
+    if (scope === "filtered") {
       var fc = API.filteredCodes();
       if (!fc.length) {
         toast("当前筛选结果是空的", true);
-        return;
+        return null;
       }
-      msg.codes = fc;
-    } else if (scope === "codes") {
+      return fc;
+    }
+    if (scope === "codes") {
       var typed = parseCodeInput();
       if (!typed.length) {
         toast("先填编号", true);
-        return;
+        return null;
       }
-      // 输错一个编号不该整批作废：能对上的照导，对不上的报个数（列表里查不到就是没这号）
       var hit = [];
       var miss = 0;
       typed.forEach(function (c) {
@@ -294,19 +297,143 @@
         }
       });
       if (!hit.length) {
-        // 老板 2026-11-25 晚问「必须打完整编号是吧，001 这种不行」：就是不行 —— 这里按长度
-        // 猜一下是不是"少写了段"，把话说成能照着改的样子，别只丢一句"都没有"。
         var shortOne = typed.some(function (c) {
           return c.length <= 4;
         });
         toast(shortOne ? "要写完整编号，比如 A003（001 这种认不出）" : "这些编号库里都没有", true);
-        return;
+        return null;
       }
       if (miss) {
         toast("有 " + miss + " 个编号没找到，已跳过");
       }
-      msg.codes = hit;
+      return hit;
     }
+    return API.allProducts().map(function (p) {
+      return p.code;
+    });
+  }
+
+  /** 单元格纯文本：口径跟后端 Excel 的 valOf 对齐；Tab/换行压成空格免得贴进 Excel 串列 */
+  function cellText(p, key) {
+    var v;
+    if (key === "grade") {
+      var g = Number(p.grade);
+      if (p.price_manual === 1 || g === 0) {
+        v = "自定义";
+      } else {
+        var r = (API.gradeOptions() || []).filter(function (x) {
+          return Number(x.grade) === g;
+        })[0];
+        v = r && r.label ? r.label : "等级" + p.grade;
+      }
+    } else if (key === "status") {
+      v = p.status === 1 ? "已下架" : "在售";
+    } else if (key === "netTotal") {
+      v = Number(p.soldTotal || 0) - Number(p.refundTotal || 0);
+    } else if (key === "stockTotal") {
+      v = Number(p.stockTotal || 0);
+    } else if (key === "soldTotal") {
+      v = Number(p.soldTotal || 0);
+    } else if (key === "cost_price" || key === "sale_price") {
+      v = Number(p[key] || 0);
+    } else {
+      v = p[key] === undefined || p[key] === null ? "" : p[key];
+    }
+    return String(v).replace(/[\t\r\n]+/g, " ");
+  }
+
+  /** 复制（各功能文件自持一份：https 走 clipboard，局域网 http 只有 execCommand 这条路） */
+  function copyText(text, n) {
+    var done = function () {
+      toast("已复制 " + n + " 行（含表头）✅");
+    };
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch (e) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      if (ok) {
+        done();
+      } else {
+        toast("复制失败，请手动选区复制", true);
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  /** 复制到剪贴板：第一行表头，Tab 分隔；图片列（_image）不参与 */
+  function doCopy() {
+    if (!info) {
+      return;
+    }
+    var codes = collectCodes();
+    if (!codes) {
+      return;
+    }
+    var fs = chosenFields();
+    var byCode = {};
+    API.allProducts().forEach(function (p) {
+      byCode[String(p.code || "").toUpperCase()] = p;
+    });
+    var lines = [
+      fs
+        .map(function (f) {
+          return f.label;
+        })
+        .join("\t"),
+    ];
+    codes.forEach(function (c) {
+      var p = byCode[String(c || "").toUpperCase()];
+      if (p) {
+        lines.push(
+          fs
+            .map(function (f) {
+              return cellText(p, f.key);
+            })
+            .join("\t"),
+        );
+      }
+    });
+    saveExpPick();
+    copyText(lines.join("\n"), lines.length - 1);
+  }
+
+  function doExport() {
+    if (expBusy || !info) {
+      return;
+    }
+    var fields = chosenFields().map(function (f) {
+      return f.key;
+    });
+    if (flags.img) {
+      fields.push("_image"); // 后端就是按这个判"带图"的（桌面端同款）
+    }
+    var codes = collectCodes();
+    if (!codes) {
+      return;
+    }
+    var msg = {
+      inline: 1,
+      fields: fields,
+      square: flags.square ? 1 : 0,
+      watermark: flags.wm ? 1 : 0,
+      codes: codes,
+    };
     saveExpPick();
     expBusy = true;
     paintExport();
@@ -340,6 +467,19 @@
         paintExport();
         toast("导出失败：" + (err && err.message ? err.message : "网络出错"), true);
       });
+  }
+
+  function openExportSheet() {
+    var s = $("ieExportSheet");
+    if (s) {
+      s.classList.add("show");
+    }
+  }
+  function closeExportSheet() {
+    var s = $("ieExportSheet");
+    if (s) {
+      s.classList.remove("show");
+    }
   }
 
   // ===================== 导入 =====================
@@ -650,7 +790,7 @@
       return;
     }
     if (e.target.closest("#ieExport")) {
-      doExport();
+      openExportSheet();
     }
   }
 
@@ -687,6 +827,25 @@
     }
   });
 
+  var es = $("ieExportSheet");
+  if (es) {
+    es.addEventListener("click", function (e) {
+      if (e.target === es) {
+        closeExportSheet();
+      }
+      if (e.target.closest("#ieDoXlsx")) {
+        closeExportSheet();
+        doExport();
+      }
+      if (e.target.closest("#ieDoCopy")) {
+        closeExportSheet();
+        doCopy();
+      }
+      if (e.target.closest("#ieExportCancel")) {
+        closeExportSheet();
+      }
+    });
+  }
   var se = $("screen-export");
   var si = $("screen-import");
   if (se) {

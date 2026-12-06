@@ -4573,7 +4573,7 @@ function openExportProducts() {
   const defaultScope =
     selCount > 0 ? "selected" : hasFilter ? "filtered" : "all";
   const mask = showModal(`
-    <h3>📤 导出商品 Excel</h3>
+    <h3>📤 导出商品</h3>
     <p class="muted" style="margin-bottom:6px">导出范围：</p>
     <div style="margin-bottom:8px">
       ${radio("all", `全部商品（${total} 条）`)}
@@ -4587,9 +4587,11 @@ function openExportProducts() {
     <p class="muted" id="eoScopeDesc" style="margin-bottom:8px"></p>
     ${exportGroupHtml(checked, true)}
     <p class="muted" id="eoColDesc"></p>
+    <p class="muted" style="margin:4px 0 0">「复制到剪贴板」＝表头 + Tab 分隔的纯文本，直接粘进 Excel / WPS；图片列忽略。</p>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
       <button id="eoCancel">取消</button>
-      <button id="eoDo" class="btn-teal">导出</button>
+      <button id="eoCopy">复制到剪贴板</button>
+      <button id="eoDo" class="btn-teal">导出 Excel</button>
     </div>`);
   const scopeLabels = {
     all: `全部商品（${total} 条）`,
@@ -4730,7 +4732,7 @@ function openExportProducts() {
     };
   });
   $("eoCancel").onclick = closeModal;
-  $("eoDo").onclick = () => {
+  const runExport = (mode) => {
     if ($("eoDo").disabled) {
       return;
     }
@@ -4771,6 +4773,38 @@ function openExportProducts() {
       toast("没有可导出的商品");
       return;
     }
+    if (mode === "copy") {
+      // 复制：表头 + Tab 分隔；图片无论勾没勾都不进文本（二进制贴不进格子）。
+      // 值走 cellValue（跟列表/复制选中同一口径），grade=0 按后端「自定义」修一处。
+      const keys = PRODUCT_FIELDS.map((f) => f.key).filter(
+        (k) => k === "code" || checked.has(k),
+      );
+      const lines = [
+        keys
+          .map((k) => PRODUCT_FIELDS.find((f) => f.key === k).label)
+          .join("\t"),
+      ];
+      const byCode = new Map(state.products.map((p) => [p.code, p]));
+      codes.forEach((code) => {
+        const p = byCode.get(code);
+        if (!p) {
+          return;
+        }
+        lines.push(
+          keys
+            .map((k) => {
+              const v =
+                k === "grade" && (p.price_manual === 1 || Number(p.grade) === 0)
+                  ? "自定义"
+                  : cellValue(p, k);
+              return String(v ?? "").replace(/[\t\r\n]+/g, " ");
+            })
+            .join("\t"),
+        );
+      });
+      copyText(lines.join("\n"), `已复制 ${lines.length - 1} 行（含表头）✅`);
+      return;
+    }
     beginExport("eoDo");
     const fields = PRODUCT_FIELDS.map((f) => f.key).filter(
       (k) => k !== "code" && checked.has(k),
@@ -4790,6 +4824,8 @@ function openExportProducts() {
         checked.has("_image") && $("eoWm") && $("eoWm").checked ? 1 : 0,
     });
   };
+  $("eoDo").onclick = () => runExport("xlsx");
+  $("eoCopy").onclick = () => runExport("copy");
 }
 
 function openStockIn(product) {

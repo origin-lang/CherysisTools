@@ -118,6 +118,36 @@ details[open].wm-set > summary::before {
   font-weight: 600;
 }
 
+/* ---------- 整屏拖拽导入提示（2026-12-06，电脑浏览器）----------
+   拖图/文件夹进水印屏任意位置就亮这层；pointer-events:none 别挡事件，
+   drop 落到屏上由 wmtool.js 接。[hidden] 显式压掉 flex（自带 display 的元素不吃默认 hidden）。 */
+.wm-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(35, 168, 132, 0.14);
+  border: 2px dashed var(--brand);
+  border-radius: 12px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.wm-drop[hidden] {
+  display: none;
+}
+.wm-drop-tip {
+  background: var(--card);
+  border-radius: 10px;
+  padding: 14px 20px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--brand);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
 /* ---------- 选图 ---------- */
 .wm-block {
   margin-bottom: 12px;

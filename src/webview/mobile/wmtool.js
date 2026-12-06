@@ -118,17 +118,29 @@
     }
   }
 
+  var IMG_RE = /\.(jpe?g|png|gif|bmp|webp)$/i;
+  function isImg(f) {
+    return (
+      /^image\//.test(String((f && f.type) || "")) ||
+      IMG_RE.test(String((f && f.name) || ""))
+    );
+  }
+
+  /** 按钮选图：现场 input → files → onFiles（input 用完清 value，同批再选也能触发） */
   function onPick(inp) {
     var files = Array.prototype.slice.call((inp && inp.files) || []);
     if (inp) {
       inp.value = ""; // 同一批再选一次也要触发 change
     }
-    if (!files.length) {
+    onFiles(files);
+  }
+
+  /** 选图 / 拖拽导入两条入口共用：一批 File → 并发读 → 追加到待处理 */
+  function onFiles(files) {
+    if (!files || !files.length) {
       return;
     }
-    var imgs = files.filter(function (f) {
-      return /^image\//.test(f.type || "") || /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(f.name);
-    });
+    var imgs = files.filter(isImg);
     if (!imgs.length) {
       API.toast("选的不是图片", true);
       return;
@@ -481,6 +493,131 @@
       API.toast("打包失败，稍后再试", true);
     });
   }
+
+  // ---------- 拖拽导入（电脑浏览器；手机没拖拽，照旧点按钮）----------
+  // 整屏任意位置都能拖图/文件夹进来，跟样品做货单、买家秀同款。
+  // ⚠️ entries 必须在 drop 同步里抽（事件一返回 dataTransfer 就被浏览器清空），异步只遍历抽好的。
+  function readWmEntry(entry, out, done) {
+    if (entry.isFile) {
+      entry.file(function (f) {
+        if (isImg(f)) {
+          out.push(f);
+        }
+        done();
+      }, done);
+    } else if (entry.isDirectory && entry.createReader) {
+      var rd = entry.createReader();
+      var next = function () {
+        rd.readEntries(function (batch) {
+          if (!batch.length) {
+            done();
+            return;
+          }
+          var left = batch.length;
+          for (var i = 0; i < batch.length; i++) {
+            readWmEntry(batch[i], out, function () {
+              if (--left === 0) {
+                next();
+              }
+            });
+          }
+        }, done);
+      };
+      next();
+    } else {
+      done();
+    }
+  }
+  function showWmDrop(on) {
+    var d = $("wmDrop");
+    if (d) {
+      d.hidden = !on;
+    }
+  }
+  function onWmDrop(e) {
+    e.preventDefault();
+    var dt = e.dataTransfer;
+    var entries = [];
+    var files = [];
+    if (dt && dt.items && dt.items.length) {
+      for (var i = 0; i < dt.items.length; i++) {
+        var it = dt.items[i];
+        if (it.kind !== "file") {
+          continue;
+        }
+        var en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+        if (en) {
+          entries.push(en);
+        } else {
+          var f = it.getAsFile();
+          if (f) {
+            files.push(f);
+          }
+        }
+      }
+    }
+    if (!entries.length && dt && dt.files && dt.files.length) {
+      files = Array.prototype.slice.call(dt.files);
+    }
+    var out = files.filter(isImg);
+    var left = entries.length;
+    var finish = function () {
+      if (out.length) {
+        onFiles(out); // 跟按钮选图同一条路：追加到待处理，不清空已生成
+      } else {
+        API.toast("拖进来的不是图片", true);
+      }
+    };
+    if (!left) {
+      finish();
+      return;
+    }
+    for (var j = 0; j < entries.length; j++) {
+      readWmEntry(entries[j], out, function () {
+        if (--left === 0) {
+          finish();
+        }
+      });
+    }
+  }
+  (function bindDrop() {
+    var scr = $("screen-wmtool");
+    if (!scr) {
+      return;
+    }
+    var depth = 0; // 嵌套子元素会让 dragleave 乱发，深度计数兜住
+    scr.addEventListener("dragenter", function (e) {
+      e.preventDefault();
+      depth++;
+      showWmDrop(true);
+    });
+    scr.addEventListener("dragover", function (e) {
+      e.preventDefault(); // 没这条 drop 不触发
+    });
+    scr.addEventListener("dragleave", function () {
+      depth--;
+      if (depth <= 0) {
+        depth = 0;
+        showWmDrop(false);
+      }
+    });
+    scr.addEventListener("dragend", function () {
+      depth = 0;
+      showWmDrop(false);
+    });
+    scr.addEventListener("drop", function (e) {
+      depth = 0;
+      showWmDrop(false);
+      onWmDrop(e);
+    });
+    // 拖偏了松手别把图当链接直接打开；别的屏不吃水印这套（drop 只挂水印屏上）
+    document.addEventListener("dragover", function (e) {
+      e.preventDefault();
+    });
+    document.addEventListener("drop", function (e) {
+      e.preventDefault();
+    });
+  })();
 
   // ---------- 绑定 ----------
   $("wmAngle").oninput = updateRanges;
